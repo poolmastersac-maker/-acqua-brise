@@ -603,6 +603,13 @@ img,canvas,svg{max-width:100%;}
   body[data-pagina]:not([data-pagina="dashboard"]) .stats-bar{display:none;}
   .tbl-dash th:nth-child(2),.tbl-dash td:nth-child(2),.tbl-dash th:nth-child(3),.tbl-dash td:nth-child(3){display:none;}
   table.tbl-dash{min-width:0 !important;}
+  table.tbl-relped{min-width:0 !important;}
+  .tbl-relped th,.tbl-relped td{padding:9px 6px;}
+  .tbl-relped th{letter-spacing:0.3px;font-size:0.62rem;}
+  .tbl-relped .client-name{font-size:0.8rem;}
+  .tbl-relped td{font-size:0.78rem;white-space:nowrap;}
+  .tbl-relped td:first-child{white-space:normal;}
+  .rp-exp{width:100%;}
   .tbl-dash th:nth-child(4),.tbl-dash td:nth-child(4){display:none;}
   .tbl-dash th,.tbl-dash td{padding:9px 6px;}
   .tbl-dash th{letter-spacing:0.3px;font-size:0.62rem;}
@@ -942,6 +949,7 @@ img,canvas,svg{max-width:100%;}
       <button class="sub-tab" id="subTabMeus" onclick="trocarSubTabPedidos('meus')">📋 Meus Pedidos</button>
       <button class="sub-tab active" id="subTabTodos" onclick="trocarSubTabPedidos('todos')">🗂 Consolidado</button>
       <button class="sub-tab" id="subTabVendas" onclick="trocarSubTabPedidos('vendas')" style="display:none;">✅ Vendas Concluídas</button>
+      <button class="sub-tab" id="subTabRelPed" onclick="trocarSubTabPedidos('relatorios')" style="display:none;">📊 Relatórios</button>
       <select id="filtroPedidoTecnico" onchange="renderPedidos()" style="padding: 5px 10px; border-radius: 8px; border: 1.5px solid var(--border); font-size: 0.82rem; color: var(--text); background: white; cursor: pointer; display: block;"><option value="">👤 Todos os técnicos</option><option value="Arthur Jesus">Arthur Jesus</option><option value="Diego Rodrigues">Diego Rodrigues</option><option value="Marcio Sportari">Marcio Sportari</option></select>
     </div>
     <button class="btn btn-green btn-sm" id="btnEnviarTodosWpp" onclick="enviarTodosPedidos()">📲 Enviar Todos por WhatsApp</button>
@@ -4651,6 +4659,8 @@ function trocarSubTabPedidos(aba) {
   if (btnMeus) { if(aba==='meus') btnMeus.classList.add('active'); else btnMeus.classList.remove('active'); }
   if (btnTodos) { if(aba==='todos') btnTodos.classList.add('active'); else btnTodos.classList.remove('active'); }
   if (btnVendas) { if(aba==='vendas') btnVendas.classList.add('active'); else btnVendas.classList.remove('active'); }
+  const btnRelPed = document.getElementById('subTabRelPed');
+  if (btnRelPed) btnRelPed.classList.toggle('active', aba==='relatorios');
   // Sub-abas do técnico (Meus Pedidos / Pedidos Enviados)
   const btnTecMeus = document.getElementById('subTabTecMeus');
   const btnTecEnviados = document.getElementById('subTabTecEnviados');
@@ -4664,7 +4674,7 @@ function trocarSubTabPedidos(aba) {
   if (btnWpp) btnWpp.style.display = aba === 'todos' ? '' : 'none';
   // filtro de técnico não aparece na aba vendas (tem filtros próprios)
   const filtroTec = document.getElementById('filtroPedidoTecnico');
-  if (filtroTec && aba === 'vendas') filtroTec.style.display = 'none';
+  if (filtroTec && (aba === 'vendas' || aba === 'relatorios')) filtroTec.style.display = 'none';
   renderPedidos();
 }
 
@@ -4799,8 +4809,10 @@ function renderPedidos() {
   const btnVendas = document.getElementById('subTabVendas');
   const podeVerVendas = !isTecnico && temPermissao('vendas');
   if (btnVendas) btnVendas.style.display = podeVerVendas ? '' : 'none';
-  // Se estava na aba vendas mas perdeu acesso, volta para consolidado
-  if (_subTabAtiva === 'vendas' && !podeVerVendas) _subTabAtiva = 'todos';
+  const btnRelPed = document.getElementById('subTabRelPed');
+  if (btnRelPed) btnRelPed.style.display = podeVerVendas ? '' : 'none';
+  // Se estava na aba vendas/relatórios mas perdeu acesso, volta para consolidado
+  if ((_subTabAtiva === 'vendas' || _subTabAtiva === 'relatorios') && !podeVerVendas) _subTabAtiva = 'todos';
 
   // O técnico só tem as sub-abas 'meus' e 'enviados'. Se a sub-aba ativa for
   // uma do gestor ('todos'/'vendas'), joga para 'meus'.
@@ -4815,6 +4827,11 @@ function renderPedidos() {
   // Renderização da sub-aba Vendas Concluídas
   if (!isTecnico && _subTabAtiva === 'vendas') {
     renderVendasConcluidas();
+    return;
+  }
+  // Sub-aba Relatórios (perspectiva de vendas / vendas concluídas por produto)
+  if (!isTecnico && _subTabAtiva === 'relatorios') {
+    renderRelatorioPedidos();
     return;
   }
 
@@ -5122,6 +5139,165 @@ function temPermissao(recurso) {
 }
 
 // Renderiza a sub-aba Vendas Concluídas (com filtros mês/ano/cliente/técnico)
+
+// ===== PEDIDOS → RELATÓRIOS =====
+// "A concluir": produtos dos pedidos do Consolidado que ainda não viraram venda concluída
+// (quando a venda é concluída o pedido sai de `pedidos` e entra em `vendasConcluidas`,
+// então os itens passam sozinhos para o relatório "Concluídas").
+let _relPedModo = 'aconcluir';
+function dataVendaRel(v) { return new Date(v.dataConclusao || v.dataPagamento || v.data); }
+function renderRelatorioPedidos() {
+  const container = document.getElementById('pedidosBody');
+  if (!Array.isArray(vendasConcluidas)) vendasConcluidas = [];
+  const conc = _relPedModo === 'concluidas';
+  const fonte = conc ? vendasConcluidas : pedidos.filter(p => p.consolidado);
+  const tecnicos = [...new Set(fonte.map(v => v.tecnico).filter(Boolean))].sort();
+  const hoje = new Date();
+  const anos = [...new Set(vendasConcluidas.map(v => dataVendaRel(v).getFullYear()).filter(a => !isNaN(a)))];
+  if (!anos.includes(hoje.getFullYear())) anos.push(hoje.getFullYear());
+  anos.sort((a,b) => b - a);
+  const mesesNomes = ['Janeiro','Fevereiro','Março','Abril','Maio','Junho','Julho','Agosto','Setembro','Outubro','Novembro','Dezembro'];
+  const filtrosConc = conc ? `
+      <select class="form-input" id="rpMes" style="width:auto;min-width:130px;" onchange="atualizarModoRelPed()">
+        <option value="">Todos os meses</option>
+        ${mesesNomes.map((m,i)=>`<option value="${i}" ${i===hoje.getMonth()?'selected':''}>${m}</option>`).join('')}
+        <option value="periodo">📅 Período (datas)</option>
+      </select>
+      <select class="form-input" id="rpAno" style="width:auto;min-width:90px;" onchange="filtrarRelatorioPedidos()">
+        <option value="">Todos os anos</option>
+        ${anos.map(a=>`<option value="${a}" ${a===hoje.getFullYear()?'selected':''}>${a}</option>`).join('')}
+      </select>
+      <span id="rpPeriodo" style="display:none;align-items:center;gap:6px;flex-wrap:wrap;">
+        <input type="date" class="form-input" id="rpDe" style="width:auto;" value="${isoLocal(new Date(hoje.getFullYear(), hoje.getMonth(), 1))}" onchange="filtrarRelatorioPedidos()">
+        <span style="font-size:0.8rem;color:var(--muted);">até</span>
+        <input type="date" class="form-input" id="rpAte" style="width:auto;" value="${isoLocal(hoje)}" onchange="filtrarRelatorioPedidos()">
+      </span>` : '';
+  container.innerHTML = `
+    <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px;">
+      <button class="sub-tab ${conc?'':'active'}" onclick="trocarModoRelPed('aconcluir')">⏳ A concluir (perspectiva)</button>
+      <button class="sub-tab ${conc?'active':''}" onclick="trocarModoRelPed('concluidas')">✅ Concluídas</button>
+    </div>
+    <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:16px;padding:12px 16px;background:var(--surface2);border:1px solid var(--border);border-radius:10px;">
+      <span style="font-size:0.82rem;font-weight:600;color:var(--muted);">🔍 Filtrar:</span>
+      ${filtrosConc}
+      <select class="form-input" id="rpTecnico" style="width:auto;min-width:130px;" onchange="filtrarRelatorioPedidos()">
+        <option value="">Todos os técnicos</option>
+        ${tecnicos.map(t=>`<option value="${t}">${t}</option>`).join('')}
+      </select>
+      <span class="rp-exp" style="margin-left:auto;display:inline-flex;gap:8px;justify-content:flex-end;">
+        <button class="btn btn-primary btn-sm" onclick="exportarRelatorioPedidos('excel')">📊 Excel</button>
+        <button class="btn btn-ghost btn-sm" onclick="exportarRelatorioPedidos('pdf')">📄 PDF</button>
+      </span>
+    </div>
+    <div id="rpResultados"></div>`;
+  filtrarRelatorioPedidos();
+}
+function trocarModoRelPed(modo) { _relPedModo = modo; renderRelatorioPedidos(); }
+function atualizarModoRelPed() {
+  const per = document.getElementById('rpMes')?.value === 'periodo';
+  const ano = document.getElementById('rpAno'), sp = document.getElementById('rpPeriodo');
+  if (ano) ano.style.display = per ? 'none' : '';
+  if (sp) sp.style.display = per ? 'inline-flex' : 'none';
+  filtrarRelatorioPedidos();
+}
+// Monta os dados do relatório conforme modo e filtros: { pedidos, linhas, total, qtdTotal, semPreco, titulo }
+function dadosRelatorioPedidos() {
+  const conc = _relPedModo === 'concluidas';
+  const fTec = document.getElementById('rpTecnico')?.value || '';
+  let lista, titulo;
+  if (!conc) {
+    lista = pedidos.filter(p => p.consolidado && (!fTec || p.tecnico === fTec));
+    titulo = 'Vendas a concluir (perspectiva)';
+  } else {
+    if (!Array.isArray(vendasConcluidas)) vendasConcluidas = [];
+    const fMes = document.getElementById('rpMes')?.value ?? '';
+    const fAno = document.getElementById('rpAno')?.value ?? '';
+    const MESES_N = ['Janeiro','Fevereiro','Março','Abril','Maio','Junho','Julho','Agosto','Setembro','Outubro','Novembro','Dezembro'];
+    let de = '', ate = '';
+    if (fMes === 'periodo') {
+      de = document.getElementById('rpDe')?.value || ''; ate = document.getElementById('rpAte')?.value || '';
+      if (de && ate && de > ate) [de, ate] = [ate, de];
+    }
+    lista = vendasConcluidas.filter(v => {
+      const d = dataVendaRel(v);
+      if (fTec && v.tecnico !== fTec) return false;
+      if (fMes === 'periodo') { const iso = isoLocal(d); return (!de || iso >= de) && (!ate || iso <= ate); }
+      if (fMes !== '' && d.getMonth() !== Number(fMes)) return false;
+      if (fAno !== '' && d.getFullYear() !== Number(fAno)) return false;
+      return true;
+    });
+    titulo = 'Vendas concluídas — ' + (fMes === 'periodo'
+      ? `${de ? fmtBR(de) : 'início'} a ${ate ? fmtBR(ate) : 'hoje'}`
+      : `${fMes !== '' ? MESES_N[Number(fMes)] + ' ' : ''}${fAno || (fMes === '' ? 'todo o período' : '')}`.trim());
+  }
+  if (fTec) titulo += ` — ${fTec}`;
+  const mapa = new Map();
+  let semPreco = 0;
+  lista.forEach(p => (p.itens || []).forEach(i => {
+    if (!i.produto || i.produto === '—') return;
+    const chave = i.produtoId ? 'id:' + i.produtoId : 'n:' + i.produto.trim().toLowerCase();
+    const qtd = Number(i.qtd) || 0, vu = Number(i.valorUnit) || 0;
+    if (!mapa.has(chave)) mapa.set(chave, { produto: i.produto.trim(), qtd: 0, total: 0, qtdSemPreco: 0, precos: new Set() });
+    const l = mapa.get(chave);
+    l.qtd += qtd;
+    if (vu > 0) { l.total += vu * qtd; l.precos.add(vu.toFixed(2)); } else { l.qtdSemPreco += qtd; semPreco++; }
+  }));
+  const linhas = [...mapa.values()].map(l => {
+    const qtdComPreco = l.qtd - l.qtdSemPreco;
+    return { ...l, unit: qtdComPreco > 0 ? l.total / qtdComPreco : 0, variaPreco: l.precos.size > 1 };
+  }).sort((a,b) => b.total - a.total || a.produto.localeCompare(b.produto));
+  return { conc, pedidos: lista, linhas, titulo, semPreco,
+    total: linhas.reduce((t, l) => t + l.total, 0), qtdTotal: linhas.reduce((t, l) => t + l.qtd, 0) };
+}
+function filtrarRelatorioPedidos() {
+  const alvo = document.getElementById('rpResultados'); if (!alvo) return;
+  const D = dadosRelatorioPedidos();
+  const fmt = v => 'R$ ' + Number(v).toFixed(2).replace('.', ',');
+  const cor = D.conc ? '#059669' : 'var(--accent2)';
+  const card = (lbl, val) => `<div style="background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:12px 14px;"><div style="font-size:0.68rem;font-weight:700;letter-spacing:1px;text-transform:uppercase;color:var(--muted);margin-bottom:4px;">${lbl}</div><div style="font-size:1.25rem;font-weight:800;color:${cor};">${val}</div></div>`;
+  const resumo = `<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px;margin-bottom:14px;">
+      ${card(D.conc ? 'Vendas' : 'Pedidos', D.pedidos.length)}${card('Produtos (unid.)', D.qtdTotal)}${card(D.conc ? 'Total vendido' : 'Total previsto', fmt(D.total))}</div>`;
+  const aviso = D.semPreco ? `<div style="font-size:0.78rem;color:var(--red);font-weight:600;margin-bottom:10px;">⚠ ${D.semPreco} item(ns) sem preço de venda ficaram fora do total — cadastre o preço no Estoque.</div>` : '';
+  if (!D.linhas.length) {
+    alvo.innerHTML = resumo + `<div class="empty"><div class="empty-icon">📊</div><div>${D.conc ? 'Nenhuma venda concluída no período' : 'Nenhum pedido no Consolidado aguardando conclusão'}</div></div>`;
+    return;
+  }
+  alvo.innerHTML = resumo + aviso + `<div class="table-wrap"><table class="tbl-relped">
+    <thead><tr><th>Produto</th><th style="text-align:center;">Qtd</th><th style="text-align:right;">Valor unit.</th><th style="text-align:right;">Valor total</th></tr></thead>
+    <tbody>${D.linhas.map(l => `<tr>
+      <td><div class="client-name">${l.produto}</div>${l.qtdSemPreco ? `<div style="font-size:0.72rem;color:var(--red);font-weight:600;">⚠ ${l.qtdSemPreco} unid. sem preço</div>` : ''}</td>
+      <td style="text-align:center;font-weight:700;">${l.qtd}</td>
+      <td style="text-align:right;">${l.unit > 0 ? fmt(l.unit) + (l.variaPreco ? '<div style="font-size:0.68rem;color:var(--muted);">média</div>' : '') : '—'}</td>
+      <td style="text-align:right;font-weight:700;">${fmt(l.total)}</td></tr>`).join('')}
+    </tbody>
+    <tfoot><tr style="background:var(--surface2);"><td style="font-weight:800;">TOTAL</td><td style="text-align:center;font-weight:800;">${D.qtdTotal}</td><td></td><td style="text-align:right;font-weight:800;color:${cor};font-size:1rem;">${fmt(D.total)}</td></tr></tfoot>
+  </table></div>`;
+}
+function exportarRelatorioPedidos(tipo) {
+  const D = dadosRelatorioPedidos();
+  const nomeBase = (D.conc ? 'vendas_concluidas_' : 'vendas_a_concluir_') + isoLocal(new Date());
+  const brl = v => 'R$ ' + Number(v).toFixed(2).replace('.', ',');
+  if (tipo === 'excel') {
+    if (typeof XLSX === 'undefined') { showToast('⚠ Aguarde as bibliotecas carregarem', 'error'); return; }
+    const data = D.linhas.map(l => ({ Produto: l.produto, Quantidade: l.qtd, 'Valor unitário': l.unit > 0 ? brl(l.unit) + (l.variaPreco ? ' (média)' : '') : '—', 'Valor total': brl(l.total), Obs: l.qtdSemPreco ? `${l.qtdSemPreco} unid. sem preço` : '' }));
+    data.push({});
+    data.push({ Produto: `TOTAL (${D.pedidos.length} ${D.conc ? 'vendas' : 'pedidos'})`, Quantidade: D.qtdTotal, 'Valor total': brl(D.total) });
+    const ws = XLSX.utils.json_to_sheet(data); const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, D.conc ? 'Concluídas' : 'A concluir');
+    XLSX.writeFile(wb, nomeBase + '.xlsx');
+  } else {
+    if (typeof jspdf === 'undefined') { showToast('⚠ Aguarde as bibliotecas carregarem', 'error'); return; }
+    const { jsPDF } = jspdf; const doc = new jsPDF();
+    doc.setFontSize(15); doc.text('Acqua Brise — ' + D.titulo, 14, 20);
+    doc.setFontSize(10); doc.text('Gerado em: ' + new Date().toLocaleDateString('pt-BR') + ` · ${D.pedidos.length} ${D.conc ? 'venda(s)' : 'pedido(s)'}`, 14, 28);
+    doc.autoTable({ startY: 35, head: [['Produto', 'Qtd', 'Valor unit.', 'Valor total']],
+      body: D.linhas.map(l => [l.produto + (l.qtdSemPreco ? `  (${l.qtdSemPreco} sem preço)` : ''), l.qtd, l.unit > 0 ? brl(l.unit) + (l.variaPreco ? ' (média)' : '') : '—', brl(l.total)]),
+      foot: [['TOTAL', D.qtdTotal, '', brl(D.total)]], showFoot: 'lastPage',
+      columnStyles: { 1: { halign: 'center' }, 2: { halign: 'right' }, 3: { halign: 'right' } } });
+    doc.save(nomeBase + '.pdf');
+  }
+  showToast('✓ Relatório exportado!', 'success');
+}
 function renderVendasConcluidas() {
   const container = document.getElementById('pedidosBody');
   if (!Array.isArray(vendasConcluidas)) vendasConcluidas = [];
