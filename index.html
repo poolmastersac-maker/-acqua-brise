@@ -3494,8 +3494,17 @@ function salvarProduto() {
   // Converter id para number se existir — evita falha no findIndex por tipo (string !== number)
   const editId = editIdRaw ? (isNaN(Number(editIdRaw)) ? editIdRaw : Number(editIdRaw)) : null;
   const prod={id:editId||gerarId(),codigo:document.getElementById('prodCodigo').value.trim(),nome,qtd:parseInt(document.getElementById('prodQtd').value,10)||0,valor:parseFloat(document.getElementById('prodValor').value)||0,minimo:parseInt(document.getElementById('prodMinimo').value,10)||7};
-  const idx=produtos.findIndex(p=>p.id===prod.id); if(idx>=0) produtos[idx]=prod; else produtos.push(prod);
-  salvarProdutos(); fecharModal('modalProduto'); renderEstoque(); showToast('✓ Produto salvo!','success');
+  const idx=produtos.findIndex(p=>p.id===prod.id);
+  const anterior = idx>=0 ? { ...produtos[idx] } : null;
+  if(idx>=0) produtos[idx]=prod; else produtos.push(prod);
+  salvarProdutos(); fecharModal('modalProduto'); renderEstoque();
+  // Reajuste de preço: repassa aos pedidos ainda NÃO enviados ao cliente
+  const reaj = (anterior && Number(anterior.valor||0) !== prod.valor && prod.valor > 0) ? reajustarPedidosAbertos(prod, anterior) : null;
+  if (reaj && (reaj.atualizados || reaj.enviados)) {
+    let txt = `✓ Produto salvo! Preço novo aplicado em ${reaj.atualizados} pedido(s) ainda não enviado(s)`;
+    if (reaj.enviados) txt += ` · ${reaj.enviados} já enviado(s) ao cliente mantêm o preço combinado`;
+    showToast(txt, 'success');
+  } else showToast('✓ Produto salvo!','success');
   // Atualizar seletor de produtos no modal de necessidades se estiver aberto
   const selProd = document.getElementById('necProdutoSel');
   if (selProd) {
@@ -3506,6 +3515,36 @@ function salvarProduto() {
   else fbSave('produtos');
 }
 let _produtoParaExcluirId = null;
+
+// Quando o preço de um produto muda no Estoque, os itens desse produto nos pedidos
+// que ainda NÃO foram enviados ao cliente (status ≠ 'enviado') passam para o preço novo.
+// Pedidos já enviados ficam com o preço que o cliente recebeu no orçamento.
+// Vendas concluídas não são tocadas (estão em outra lista).
+function reajustarPedidosAbertos(prod, anterior) {
+  const novo = Number(prod.valor) || 0;
+  const nomes = new Set([prod.nome, anterior?.nome].filter(Boolean));
+  const codigos = new Set([prod.codigo, anterior?.codigo].filter(Boolean).map(String));
+  const ehDoProduto = it => it && it.produto && it.produto !== '—' && (
+    Number(it.produtoId) === Number(prod.id) ||
+    (it.codigoProduto && codigos.has(String(it.codigoProduto))) ||
+    (!it.produtoId && nomes.has(it.produto)) ||
+    (nomes.has(it.produto) && !produtos.some(p => Number(p.id) === Number(it.produtoId))));
+  const alterados = []; let enviados = 0;
+  (pedidos || []).forEach(ped => {
+    const itens = (ped.itens || []).filter(ehDoProduto);
+    if (!itens.length) return;
+    if (ped.status === 'enviado') { if (itens.some(it => Number(it.valorUnit) !== novo)) enviados++; return; }
+    let mudou = false;
+    itens.forEach(it => { if (Number(it.valorUnit) !== novo) { it.valorUnit = novo; mudou = true; } });
+    if (mudou) alterados.push(ped);
+  });
+  if (alterados.length) {
+    salvarPedidos();
+    if (window.fbSetDoc) alterados.forEach(ped => window.fbSetDoc('pedidos', String(ped.id), ped));
+    else fbSave('pedidos');
+  }
+  return { atualizados: alterados.length, enviados };
+}
 
 function excluirProduto(id) {
   _produtoParaExcluirId = Number(id);
@@ -6416,7 +6455,8 @@ function fecharModal(id) { const el = document.getElementById(id); if (el) el.cl
 function showToast(msg,type='info') {
   const t=document.getElementById('toast'); if(!t) return;
   t.textContent=msg;
-  t.className=`toast ${type} show`; setTimeout(()=>t.classList.remove('show'),3000);
+  t.className=`toast ${type} show`;
+  clearTimeout(t._tm); t._tm=setTimeout(()=>t.classList.remove('show'), Math.min(9000, Math.max(3000, String(msg).length*55)));
 }
 
 // ═══════════════════════════════════════════════════════════════
