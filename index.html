@@ -926,6 +926,7 @@ img,canvas,svg{max-width:100%;}
     <button class="btn btn-primary btn-sm" onclick="abrirModalProduto()">➕ Novo Produto</button>
     <button class="btn btn-green btn-sm" onclick="abrirPedidoFornecedor()">🛒 Pedido ao Fornecedor</button>
     <button class="btn btn-sm" style="background:var(--accent2);color:white;" onclick="abrirModalNotaFiscal()">📦 Entrada por Nota Fiscal</button>
+    <button class="btn btn-ghost btn-sm" onclick="abrirModalJuntarProdutos()">🔀 Juntar duplicados</button>
   </div>
   <div class="estoque-grid" id="estoquGrid"></div>
 </div>
@@ -1314,6 +1315,21 @@ img,canvas,svg{max-width:100%;}
 </div>
 
 <!-- MODAL ENTRADA NOTA FISCAL -->
+<div class="modal-overlay" id="modalJuntarProd">
+  <div class="modal" style="max-width:560px;">
+    <div class="modal-title"><span>🔀 Juntar produtos duplicados</span><button class="modal-close" onclick="fecharModal('modalJuntarProd')">✕</button></div>
+    <div style="font-size:0.78rem;color:var(--muted);background:var(--surface2);border-radius:8px;padding:8px 10px;margin-bottom:12px;">O estoque do produto duplicado é somado ao produto correto, os pedidos e necessidades passam a apontar para o correto e o duplicado é apagado.</div>
+    <div id="jpSugestoes"></div>
+    <div class="form-group"><label class="form-label">Produto duplicado (vai sumir)</label><select class="form-input" id="jpOrigem" onchange="atualizarPreviaJuntar()"></select></div>
+    <div class="form-group"><label class="form-label">Produto correto (fica)</label><select class="form-input" id="jpDestino" onchange="atualizarPreviaJuntar()"></select></div>
+    <div id="jpPrevia"></div>
+    <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:6px;">
+      <button class="btn btn-ghost btn-sm" onclick="fecharModal('modalJuntarProd')">Fechar</button>
+      <button class="btn btn-primary btn-sm" id="jpBtn" onclick="confirmarJuntarProdutos()">🔀 Juntar</button>
+    </div>
+  </div>
+</div>
+
 <div class="modal-overlay" id="modalNotaFiscal">
   <div class="modal" style="max-width:600px;">
     <div class="modal-title">
@@ -3316,33 +3332,8 @@ function mostrarPreVisualizacaoNF() {
   // Descartar itens sem nome válido (resposta malformada da IA não deve travar o fluxo)
   _nfItens = (_nfItens || []).filter(item => item && item.nome && String(item.nome).trim());
   if (!_nfItens.length) { showToast('❌ Nenhum produto válido identificado na nota', 'error'); voltarNfStep1(); return; }
-  let html = `<div style="font-weight:700;font-size:0.82rem;color:var(--accent2);margin-bottom:10px;">🤖 ${_nfItens.length} produto(s) identificado(s):</div>`;
-  _nfItens.forEach(item => {
-    const nomeItem = String(item.nome || '').toLowerCase().trim();
-    const prodExistente = produtos.find(p =>
-      (item.codigo && p.codigo === String(item.codigo)) ||
-      String(p.nome || '').toLowerCase().trim() === nomeItem
-    );
-    const isNovo = !prodExistente;
-    const estoqueAtual = prodExistente ? prodExistente.qtd : 0;
-    const estoqueApos = estoqueAtual + item.quantidade;
-    html += `
-    <div style="padding:10px 12px;border-radius:8px;margin-bottom:8px;background:${isNovo ? 'rgba(124,58,237,0.06)' : 'rgba(5,150,105,0.06)'};border:1px solid ${isNovo ? 'rgba(124,58,237,0.2)' : 'rgba(5,150,105,0.2)'};">
-      <div style="display:flex;justify-content:space-between;align-items:flex-start;">
-        <div style="flex:1;">
-          <div style="font-weight:700;font-size:0.85rem;">${item.nome}</div>
-          <div style="font-size:0.75rem;color:var(--muted);margin-top:2px;">
-            ${item.codigo ? 'Código: <b>' + item.codigo + '</b> · ' : ''}Qtd: <b>+${item.quantidade}</b>
-            ${!isNovo ? ' · Estoque: ' + estoqueAtual + ' → <b style="color:var(--green)">' + estoqueApos + '</b>' : ''}
-          </div>
-          ${isNovo ? '<div style="font-size:0.72rem;color:#7C3AED;margin-top:4px;font-weight:700;">✨ Produto novo — será criado automaticamente</div>' : ''}
-        </div>
-        <span style="font-size:0.72rem;font-weight:700;padding:2px 8px;border-radius:10px;background:${isNovo ? 'rgba(124,58,237,0.15)' : 'rgba(5,150,105,0.15)'};color:${isNovo ? '#7C3AED' : 'var(--green)'};">
-          ${isNovo ? '✨ Novo' : '✓ Atualizar'}
-        </span>
-      </div>
-    </div>`;
-  });
+  sugerirDestinosNF(_nfItens);
+  const html = `<div style="font-weight:700;font-size:0.82rem;color:var(--accent2);margin-bottom:10px;">🤖 ${_nfItens.length} produto(s) identificado(s):</div>` + htmlItensNF(_nfItens, 'ia');
   document.getElementById('nfResultado').innerHTML = html;
   document.getElementById('nfStep1').style.display = 'none';
   document.getElementById('nfStep2').style.display = 'block';
@@ -3397,33 +3388,8 @@ function processarNfManual() {
     html += `<div style="padding:8px 12px;border-radius:8px;margin-bottom:10px;background:rgba(220,38,38,0.06);border:1px solid rgba(220,38,38,0.2);font-size:0.78rem;color:var(--red);">⚠ ${invalidas.join(' · ')}</div>`;
   }
 
-  _nfManualItens.forEach(item => {
-    const nomeItem = String(item.nome || '').toLowerCase().trim();
-    const prodExistente = produtos.find(p =>
-      (item.codigo && p.codigo === String(item.codigo)) ||
-      String(p.nome || '').toLowerCase().trim() === nomeItem
-    );
-    const isNovo = !prodExistente;
-    const estoqueAtual = prodExistente ? prodExistente.qtd : 0;
-    const estoqueApos = estoqueAtual + item.quantidade;
-    html += `
-    <div style="padding:10px 12px;border-radius:8px;margin-bottom:8px;background:${isNovo ? 'rgba(124,58,237,0.06)' : 'rgba(5,150,105,0.06)'};border:1px solid ${isNovo ? 'rgba(124,58,237,0.2)' : 'rgba(5,150,105,0.2)'};">
-      <div style="display:flex;justify-content:space-between;align-items:flex-start;">
-        <div style="flex:1;">
-          <div style="font-weight:700;font-size:0.85rem;">${item.nome}</div>
-          <div style="font-size:0.75rem;color:var(--muted);margin-top:2px;">
-            ${item.codigo ? 'Código: <b>' + item.codigo + '</b> · ' : ''}Qtd: <b>+${item.quantidade}</b>
-            ${!isNovo ? ' · Estoque: ' + estoqueAtual + ' → <b style="color:var(--green)">' + estoqueApos + '</b>' : ''}
-          </div>
-          ${isNovo ? '<div style="font-size:0.72rem;color:#7C3AED;margin-top:4px;font-weight:700;">✨ Produto novo — será criado automaticamente</div>' : ''}
-        </div>
-        <span style="font-size:0.72rem;font-weight:700;padding:2px 8px;border-radius:10px;background:${isNovo ? 'rgba(124,58,237,0.15)' : 'rgba(5,150,105,0.15)'};color:${isNovo ? '#7C3AED' : 'var(--green)'};">
-          ${isNovo ? '✨ Novo' : '✓ Atualizar'}
-        </span>
-      </div>
-    </div>`;
-  });
-
+  sugerirDestinosNF(_nfManualItens);
+  html += htmlItensNF(_nfManualItens, 'manual');
   document.getElementById('nfManualResultado').innerHTML = html;
   document.getElementById('nfManualStep1').style.display = 'none';
   document.getElementById('nfManualStep2').style.display = 'block';
@@ -3436,46 +3402,196 @@ function voltarNfManualStep1() {
 
 function confirmarEntradaNFManual() {
   if (!_nfManualItens.length) return;
-  _nfManualItens.forEach(item => {
-    const nomeItem = String(item.nome || '').toLowerCase().trim();
-    if (!nomeItem) return; // ignora item sem nome
-    const idx = produtos.findIndex(p =>
-      (item.codigo && p.codigo === String(item.codigo)) ||
-      String(p.nome || '').toLowerCase().trim() === nomeItem
-    );
-    if (idx >= 0) {
-      produtos[idx].qtd += item.quantidade;
-      if (item.codigo && !produtos[idx].codigo) produtos[idx].codigo = String(item.codigo);
-    } else {
-      produtos.push({ id: gerarId(), codigo: String(item.codigo||''), nome: item.nome, qtd: item.quantidade, valor: 0, minimo: 7 });
-    }
-  });
-  salvarProdutos(); renderEstoque(); fbSave('produtos');
-  fecharModal('modalNotaFiscal');
-  showToast('✓ ' + _nfManualItens.length + ' produto(s) atualizados no estoque!', 'success');
+  aplicarEntradaNF(_nfManualItens);
   _nfManualItens = [];
 }
 
 function confirmarEntradaNF() {
   if (!_nfItens.length) return;
-  _nfItens.forEach(item => {
-    if (!item || !item.nome || !String(item.nome).trim()) return; // ignora item inválido
-    const nomeItem = String(item.nome).toLowerCase().trim();
-    const idx = produtos.findIndex(p =>
-      (item.codigo && p.codigo === String(item.codigo)) ||
-      String(p.nome || '').toLowerCase().trim() === nomeItem
-    );
-    if (idx >= 0) {
-      produtos[idx].qtd += item.quantidade;
-      if (item.codigo && !produtos[idx].codigo) produtos[idx].codigo = String(item.codigo);
+  aplicarEntradaNF(_nfItens);
+  _nfItens = [];
+}
+
+// ===== ENTRADA DE NOTA: associar cada item a um produto existente =====
+// Normaliza nomes para comparar: sem acento, minúsculo, sem formato de embalagem (8X2KG, 12X1LT…)
+function normNomeProduto(s) {
+  return String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .replace(/\b\d+\s*x\s*\d+([.,]\d+)?(\s*x\s*\d+([.,]\d+)?)?\s*(kg|g|gr|lt|l|ml|un)?\b/g, ' ')
+    .replace(/(\d+)\s*(kg|g|gr|lt|l|ml)\b/g, '$1$2')
+    .replace(/[^a-z0-9]+/g, ' ').trim();
+}
+const _STOP_PROD = new Set(['de','da','do','c','com','para','p','e','a','o','un','und']);
+function tokensProduto(s) { return new Set(normNomeProduto(s).split(' ').filter(t => t && !_STOP_PROD.has(t))); }
+function similaridadeProduto(a, b) {
+  const A = tokensProduto(a), B = tokensProduto(b);
+  if (!A.size || !B.size) return 0;
+  let inter = 0; A.forEach(t => { if (B.has(t)) inter++; });
+  return 2 * inter / (A.size + B.size);
+}
+// Define item.destinoId (id do produto existente) ou 'novo', com o motivo da sugestão
+function sugerirDestinosNF(itens) {
+  itens.forEach(item => {
+    if (item.destinoId !== undefined) return; // já escolhido pelo usuário
+    const cod = String(item.codigo || '').trim();
+    let p = cod ? produtos.find(x => String(x.codigo || '') === cod) : null;
+    if (p) { item.destinoId = p.id; item.motivo = 'código'; return; }
+    const nomeN = normNomeProduto(item.nome);
+    p = produtos.find(x => normNomeProduto(x.nome) === nomeN);
+    if (p) { item.destinoId = p.id; item.motivo = 'nome'; return; }
+    let melhor = null, nota = 0;
+    produtos.forEach(x => { const sc = similaridadeProduto(item.nome, x.nome); if (sc > nota) { nota = sc; melhor = x; } });
+    if (melhor && nota >= 0.5) { item.destinoId = melhor.id; item.motivo = 'parecido'; item.nota = nota; return; }
+    item.destinoId = 'novo'; item.motivo = '';
+  });
+}
+function htmlItensNF(itens, origem) {
+  const opcoes = produtos.slice().sort((a,b) => a.nome.localeCompare(b.nome, 'pt-BR'));
+  return itens.map((item, idx) => {
+    const p = item.destinoId !== 'novo' ? produtos.find(x => String(x.id) === String(item.destinoId)) : null;
+    const isNovo = !p;
+    const est = p ? Number(p.qtd) || 0 : 0;
+    const badge = isNovo ? '✨ Novo' : (item.motivo === 'parecido' ? '🔎 Confira' : '✓ Atualizar');
+    const cor = isNovo ? '#7C3AED' : (item.motivo === 'parecido' ? '#D97706' : 'var(--green)');
+    const fundo = isNovo ? 'rgba(124,58,237,0.06)' : (item.motivo === 'parecido' ? 'rgba(217,119,6,0.07)' : 'rgba(5,150,105,0.06)');
+    const motivoTxt = isNovo ? 'Nenhum produto parecido no estoque — será criado um produto novo. Se ele já existe, escolha na lista.'
+      : item.motivo === 'parecido' ? `Sugestão pelo nome parecido (${Math.round((item.nota||0)*100)}%). Confira se é o mesmo produto.`
+      : `Encontrado pelo ${item.motivo}.`;
+    return `
+    <div style="padding:10px 12px;border-radius:8px;margin-bottom:8px;background:${fundo};border:1px solid ${cor}33;">
+      <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;">
+        <div style="flex:1;min-width:0;">
+          <div style="font-weight:700;font-size:0.85rem;overflow-wrap:anywhere;">${item.nome}</div>
+          <div style="font-size:0.75rem;color:var(--muted);margin-top:2px;">
+            ${item.codigo ? 'Código: <b>' + item.codigo + '</b> · ' : ''}Qtd: <b>+${item.quantidade}</b>
+            ${!isNovo ? ' · Estoque: ' + est + ' → <b style="color:var(--green)">' + (est + Number(item.quantidade||0)) + '</b>' : ''}
+          </div>
+        </div>
+        <span style="font-size:0.72rem;font-weight:700;padding:2px 8px;border-radius:10px;background:${cor}22;color:${cor};white-space:nowrap;">${badge}</span>
+      </div>
+      <div style="display:flex;align-items:center;gap:6px;margin-top:8px;flex-wrap:wrap;">
+        <span style="font-size:0.72rem;font-weight:700;color:var(--muted);">Lançar em:</span>
+        <select class="form-input" style="flex:1;min-width:180px;padding:6px 8px;font-size:0.8rem;" onchange="trocarDestinoNF('${origem}',${idx},this.value)">
+          <option value="novo" ${isNovo ? 'selected' : ''}>✨ Criar produto novo</option>
+          ${opcoes.map(o => `<option value="${o.id}" ${p && String(p.id) === String(o.id) ? 'selected' : ''}>${o.nome}${o.codigo ? ' (' + o.codigo + ')' : ''}</option>`).join('')}
+        </select>
+      </div>
+      <div style="font-size:0.7rem;color:${cor};margin-top:4px;font-weight:600;">${motivoTxt}</div>
+    </div>`;
+  }).join('');
+}
+function trocarDestinoNF(origem, idx, valor) {
+  const lista = origem === 'ia' ? _nfItens : _nfManualItens;
+  const item = lista[idx]; if (!item) return;
+  item.destinoId = valor === 'novo' ? 'novo' : valor;
+  item.motivo = valor === 'novo' ? '' : 'escolha';
+  if (origem === 'ia') {
+    document.getElementById('nfResultado').innerHTML = `<div style="font-weight:700;font-size:0.82rem;color:var(--accent2);margin-bottom:10px;">🤖 ${_nfItens.length} produto(s) identificado(s):</div>` + htmlItensNF(_nfItens, 'ia');
+  } else {
+    document.getElementById('nfManualResultado').innerHTML = `<div style="font-weight:700;font-size:0.82rem;color:var(--accent2);margin-bottom:10px;">✓ ${_nfManualItens.length} produto(s) para entrada:</div>` + htmlItensNF(_nfManualItens, 'manual');
+  }
+}
+function aplicarEntradaNF(itens) {
+  sugerirDestinosNF(itens);
+  const alterados = new Map(); let novos = 0, somados = 0;
+  itens.forEach(item => {
+    if (!item || !item.nome || !String(item.nome).trim()) return;
+    const qtd = Number(item.quantidade) || 0;
+    const p = item.destinoId !== 'novo' ? produtos.find(x => String(x.id) === String(item.destinoId)) : null;
+    if (p) {
+      p.qtd = (Number(p.qtd) || 0) + qtd;
+      if (item.codigo && !p.codigo) p.codigo = String(item.codigo);
+      alterados.set(p.id, p); somados++;
     } else {
-      produtos.push({ id: gerarId(), codigo: String(item.codigo||''), nome: item.nome, qtd: item.quantidade, valor: 0, minimo: 7 });
+      // Dois itens da mesma nota com o mesmo nome viram um produto só
+      const ja = [...alterados.values()].find(x => x._novoNF && normNomeProduto(x.nome) === normNomeProduto(item.nome));
+      if (ja) { ja.qtd += qtd; return; }
+      const np = { id: gerarId(), codigo: String(item.codigo || ''), nome: String(item.nome).trim(), qtd, valor: 0, minimo: 7, _novoNF: true };
+      produtos.push(np); alterados.set(np.id, np); novos++;
     }
   });
-  salvarProdutos(); renderEstoque(); fbSave('produtos');
+  alterados.forEach(p => { delete p._novoNF; });
+  salvarProdutos(); renderEstoque();
+  if (window.fbSetDoc) alterados.forEach(p => window.fbSetDoc('produtos', String(p.id), p)); else fbSave('produtos');
   fecharModal('modalNotaFiscal');
-  showToast('✓ ' + _nfItens.length + ' produto(s) atualizados no estoque!', 'success');
-  _nfItens = [];
+  showToast(`✓ Estoque atualizado: ${somados} produto(s) somado(s)${novos ? ` · ${novos} produto(s) novo(s) criado(s) — cadastre o preço de venda` : ''}`, 'success');
+}
+
+// ===== JUNTAR PRODUTOS DUPLICADOS =====
+function abrirModalJuntarProdutos(origemId, destinoId) {
+  const lista = produtos.slice().sort((a,b) => a.nome.localeCompare(b.nome, 'pt-BR'));
+  const op = sel => '<option value="">— Selecione —</option>' + lista.map(p => `<option value="${p.id}" ${String(p.id)===String(sel)?'selected':''}>${p.nome}${p.codigo?' ('+p.codigo+')':''} · ${p.qtd} un · R$ ${Number(p.valor||0).toFixed(2)}</option>`).join('');
+  document.getElementById('jpOrigem').innerHTML = op(origemId);
+  document.getElementById('jpDestino').innerHTML = op(destinoId);
+  // Sugestões: pares parecidos; o mais antigo (com preço/código) fica como correto
+  const pares = [];
+  for (let i = 0; i < produtos.length; i++) for (let j = i + 1; j < produtos.length; j++) {
+    const a = produtos[i], b = produtos[j];
+    const sc = normNomeProduto(a.nome) === normNomeProduto(b.nome) ? 1 : similaridadeProduto(a.nome, b.nome);
+    if (sc < 0.6) continue;
+    const pontos = x => (Number(x.valor) > 0 ? 2 : 0) + (x.codigo ? 1 : 0);
+    let [dest, orig] = pontos(a) > pontos(b) ? [a, b] : pontos(b) > pontos(a) ? [b, a] : (Number(a.id) < Number(b.id) ? [a, b] : [b, a]);
+    pares.push({ orig, dest, sc });
+  }
+  pares.sort((x, y) => y.sc - x.sc);
+  document.getElementById('jpSugestoes').innerHTML = pares.length ? `<div style="font-size:0.72rem;font-weight:700;letter-spacing:1px;text-transform:uppercase;color:var(--muted);margin-bottom:6px;">Possíveis duplicados</div>` +
+    pares.slice(0, 12).map(x => `<div style="display:flex;align-items:center;gap:8px;padding:7px 10px;border:1px solid var(--border);border-radius:8px;margin-bottom:6px;font-size:0.8rem;">
+      <div style="flex:1;min-width:0;"><b>${x.orig.nome}</b> <span style="color:var(--muted);">(${x.orig.qtd} un)</span> → <b>${x.dest.nome}</b> <span style="color:var(--muted);">(${x.dest.qtd} un${Number(x.dest.valor)>0?' · R$ '+Number(x.dest.valor).toFixed(2):''})</span></div>
+      <button class="btn btn-ghost btn-sm" onclick="abrirModalJuntarProdutos(${x.orig.id},${x.dest.id})">Usar</button></div>`).join('') + '<div style="height:6px;"></div>'
+    : '<div style="font-size:0.78rem;color:var(--muted);margin-bottom:10px;">Nenhum par de nomes parecidos encontrado. Escolha os produtos abaixo.</div>';
+  atualizarPreviaJuntar();
+  document.getElementById('modalJuntarProd').classList.add('open');
+}
+function refsProduto(id) {
+  const ped = (pedidos || []).filter(p => (p.itens || []).some(i => Number(i.produtoId) === Number(id))).length;
+  const nec = (necessidades || []).filter(n => Number(n.produtoId) === Number(id)).length;
+  return { ped, nec };
+}
+function atualizarPreviaJuntar() {
+  const o = produtos.find(p => String(p.id) === document.getElementById('jpOrigem').value);
+  const d = produtos.find(p => String(p.id) === document.getElementById('jpDestino').value);
+  const el = document.getElementById('jpPrevia'), btn = document.getElementById('jpBtn');
+  let html = '', ok = false;
+  if (o && d && o.id === d.id) html = '<div style="color:var(--red);font-size:0.8rem;font-weight:600;">Escolha dois produtos diferentes.</div>';
+  else if (o && d) {
+    ok = true;
+    const r = refsProduto(o.id);
+    const valorFinal = Number(d.valor) > 0 ? Number(d.valor) : Number(o.valor || 0);
+    html = `<div style="background:var(--surface2);border-radius:8px;padding:10px 12px;font-size:0.8rem;line-height:1.6;margin-bottom:6px;">
+      <div>📦 Estoque de <b>${d.nome}</b>: ${d.qtd} + ${o.qtd} = <b style="color:var(--green);">${Number(d.qtd)+Number(o.qtd)} un</b></div>
+      <div>💲 Preço: <b>R$ ${valorFinal.toFixed(2)}</b>${Number(d.valor) > 0 ? '' : ' (vem do duplicado)'}</div>
+      <div>🏷 Código: <b>${d.codigo || o.codigo || '—'}</b></div>
+      ${r.ped || r.nec ? `<div>🔗 ${r.ped} pedido(s) e ${r.nec} necessidade(s) passam para o produto correto</div>` : ''}
+      <div style="color:var(--red);">🗑 <b>${o.nome}</b> será apagado</div></div>`;
+  }
+  el.innerHTML = html;
+  btn.disabled = !ok; btn.style.opacity = ok ? '1' : '0.5';
+}
+function confirmarJuntarProdutos() {
+  const o = produtos.find(p => String(p.id) === document.getElementById('jpOrigem').value);
+  const d = produtos.find(p => String(p.id) === document.getElementById('jpDestino').value);
+  if (!o || !d || o.id === d.id) return;
+  d.qtd = (Number(d.qtd) || 0) + (Number(o.qtd) || 0);
+  if (!d.codigo && o.codigo) d.codigo = o.codigo;
+  if (!(Number(d.valor) > 0) && Number(o.valor) > 0) d.valor = Number(o.valor);
+  const pedAlt = [];
+  (pedidos || []).forEach(ped => {
+    let mudou = false;
+    (ped.itens || []).forEach(i => { if (Number(i.produtoId) === Number(o.id)) { i.produtoId = d.id; i.produto = d.nome; if (d.codigo) i.codigoProduto = d.codigo; mudou = true; } });
+    if (mudou) pedAlt.push(ped);
+  });
+  const necAlt = (necessidades || []).filter(n => Number(n.produtoId) === Number(o.id));
+  necAlt.forEach(n => { n.produtoId = d.id; n.nomeProduto = d.nome; n.codigoProduto = d.codigo || ''; });
+  produtos = produtos.filter(p => p.id !== o.id);
+  salvarProdutos(); salvarPedidos(); salvarNecessidades();
+  if (window.fbSetDoc) {
+    window.fbSetDoc('produtos', String(d.id), d);
+    pedAlt.forEach(ped => window.fbSetDoc('pedidos', String(ped.id), ped));
+    necAlt.forEach(n => window.fbSetDoc('necessidades', String(n.id), n));
+  } else { fbSave('produtos'); fbSave('pedidos'); fbSave('necessidades'); }
+  if (window.fbDeleteDoc) window.fbDeleteDoc('produtos', o.id);
+  renderEstoque();
+  showToast(`✓ "${o.nome}" juntado em "${d.nome}" — estoque ${d.qtd} un`, 'success');
+  abrirModalJuntarProdutos();
 }
 
 function abrirModalProduto(id) {
