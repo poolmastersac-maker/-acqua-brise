@@ -329,6 +329,12 @@ tr:hover td{background:rgba(33,150,243,0.04);}
 .pedido-check-label.pago-ativo{border-color:#7C3AED;background:rgba(124,58,237,0.08);color:#7C3AED;}
 .pedido-check-label input[type=checkbox]{accent-color:var(--green);width:14px;height:14px;cursor:pointer;}
 .pedido-check-label.pago-ativo input[type=checkbox]{accent-color:#7C3AED;}
+.pedido-checks{flex-wrap:wrap;gap:8px 12px;}
+.pedido-check-label.aprovado-ativo{border-color:#2563EB;background:rgba(37,99,235,0.08);color:#2563EB;}
+.pedido-check-label.aprovado-ativo input[type=checkbox]{accent-color:#2563EB;}
+.chip-aprovado{display:none;align-items:center;gap:4px;padding:3px 10px;border-radius:20px;font-size:0.72rem;font-weight:700;background:rgba(37,99,235,0.12);color:#2563EB;margin-right:6px;}
+.chip-aprovado.on{display:inline-flex;}
+@media(max-width:600px){.lista-header .search-wrap{max-width:none!important;flex:1 1 100%;order:5;}.lista-header .search-wrap input{font-size:0.9rem!important;padding:9px 12px 9px 34px!important;}}
 .pedido-status{display:inline-flex;align-items:center;gap:5px;padding:3px 10px;border-radius:20px;font-size:0.72rem;font-weight:700;}
 .pedido-status-pendente{background:rgba(217,119,6,0.1);color:var(--yellow);}
 .pedido-status-enviado{background:rgba(5,150,105,0.1);color:var(--green);}
@@ -5094,7 +5100,7 @@ function renderPedidos() {
           <div class="pedido-titulo" style="display:flex;align-items:center;flex-wrap:wrap;gap:4px;">Pedido #${String(ped.id).slice(-6)} ${tecLabel}${clienteLabel}</div>
           <div class="pedido-data">${dataStr} · ${ped.itens.length} produto(s)</div>
         </div>
-        <span class="pedido-status ${statusClass}">${statusLabel}</span>
+        <span style="display:inline-flex;align-items:center;flex-wrap:wrap;justify-content:flex-end;gap:4px;"><span class="chip-aprovado ${ped.aprovado ? 'on' : ''}" id="chip-aprovado-${ped.id}">👍 Aprovado</span><span class="pedido-status ${statusClass}">${statusLabel}</span></span>
       </div>
       <div class="pedido-body">
         ${ped.itens.filter(item => item.produto && item.produto !== '—').map(item => `
@@ -5118,6 +5124,10 @@ function renderPedidos() {
       </div>
       <div class="pedido-footer">
         ${isTecnico ? '' : `<div class="pedido-checks">
+          <label class="pedido-check-label ${ped.aprovado ? 'aprovado-ativo' : ''}" id="label-aprovado-${ped.id}" title="O cliente aprovou o orçamento — pode separar os produtos">
+            <input type="checkbox" ${ped.aprovado ? 'checked' : ''} onchange="togglePedidoAprovado(${ped.id}, this)">
+            👍 Aprovado
+          </label>
           <label class="pedido-check-label ${ped.entregue ? 'entregue-ativo' : ''}" id="label-entregue-${ped.id}" title="Marcar como entregue — baixa o estoque automaticamente">
             <input type="checkbox" ${ped.entregue ? 'checked' : ''} onchange="togglePedidoEntregue(${ped.id}, this)">
             ✅ Entregue
@@ -5219,6 +5229,22 @@ function togglePedidoPago(id, checkbox) {
   showToast(ped.pago ? '💜 Pedido marcado como pago!' : 'Pagamento desmarcado.', ped.pago ? 'success' : 'info');
   // Se entregue E pago, converter em venda concluída
   verificarVendaConcluida(ped);
+}
+
+// Cliente aprovou o orçamento: marca para separar os produtos (não mexe em estoque nem pagamento)
+function togglePedidoAprovado(id, checkbox) {
+  const ped = pedidos.find(x => x.id === id);
+  if (!ped) return;
+  ped.aprovado = checkbox.checked;
+  if (ped.aprovado) ped.dataAprovacao = new Date().toISOString(); else delete ped.dataAprovacao;
+  salvarPedidos();
+  if (window.fbSetDoc) window.fbSetDoc('pedidos', String(ped.id), ped);
+  else fbSync();
+  const label = document.getElementById('label-aprovado-' + id);
+  if (label) label.classList.toggle('aprovado-ativo', ped.aprovado);
+  const chip = document.getElementById('chip-aprovado-' + id);
+  if (chip) chip.classList.toggle('on', ped.aprovado);
+  showToast(ped.aprovado ? '👍 Pedido aprovado pelo cliente — pode separar!' : 'Aprovação desmarcada.', ped.aprovado ? 'success' : 'info');
 }
 
 // ============================================================
