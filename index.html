@@ -334,6 +334,10 @@ tr:hover td{background:rgba(33,150,243,0.04);}
 .pedido-check-label.aprovado-ativo input[type=checkbox]{accent-color:#2563EB;}
 .chip-aprovado{display:none;align-items:center;gap:4px;padding:3px 10px;border-radius:20px;font-size:0.72rem;font-weight:700;background:rgba(37,99,235,0.12);color:#2563EB;margin-right:6px;}
 .chip-aprovado.on{display:inline-flex;}
+.fiscal-box{border:1px solid var(--border);border-radius:10px;padding:8px 12px;margin:4px 0 12px;background:var(--surface2);}
+.fiscal-box summary{cursor:pointer;font-weight:700;font-size:0.85rem;padding:4px 0;}
+.fiscal-box[open] summary{margin-bottom:10px;}
+.produto-fiscal{font-size:0.72rem;color:var(--muted);margin:-4px 0 8px;}
 .dv-grupo{display:flex;flex-wrap:wrap;gap:6px;}
 .dv-chip{display:inline-flex;align-items:center;gap:5px;padding:6px 11px;border:1.5px solid var(--border);border-radius:20px;background:white;font-size:0.8rem;font-weight:600;cursor:pointer;user-select:none;}
 .dv-chip input{accent-color:var(--accent);width:14px;height:14px;cursor:pointer;}
@@ -1640,6 +1644,39 @@ João Silva | 300" style="resize:vertical;font-family:monospace;font-size:0.82re
       <div class="form-group"><label class="form-label">Valor Unitário R$</label><input type="number" class="form-input" id="prodValor" placeholder="0.00" step="0.01"></div>
       <div class="form-group"><label class="form-label">Estoque Mínimo</label><input type="number" class="form-input" id="prodMinimo" placeholder="7" min="1" value="7"></div>
     </div>
+    <details class="fiscal-box" id="prodFiscalBox">
+      <summary>🧾 Dados fiscais <span style="font-weight:500;color:var(--muted);font-size:0.75rem;">(para nota fiscal)</span></summary>
+      <div class="form-row">
+        <div class="form-group"><label class="form-label">NCM</label><input type="text" class="form-input" id="prodNcm" placeholder="Ex: 2827.32.00" maxlength="12"></div>
+        <div class="form-group"><label class="form-label">Unidade</label><input type="text" class="form-input" id="prodUnidade" placeholder="UN" maxlength="6"></div>
+      </div>
+      <div class="form-group"><label class="form-label">Origem</label>
+        <select class="form-input" id="prodOrigem">
+          <option value="">— Não informada —</option>
+          <option value="0">0 – Nacional</option>
+          <option value="1">1 – Estrangeira, importação direta</option>
+          <option value="2">2 – Estrangeira, adquirida no mercado interno</option>
+          <option value="3">3 – Nacional, conteúdo de importação acima de 40% e até 70%</option>
+          <option value="4">4 – Nacional, processos produtivos básicos</option>
+          <option value="5">5 – Nacional, conteúdo de importação até 40%</option>
+          <option value="6">6 – Estrangeira, importação direta, sem similar nacional</option>
+          <option value="7">7 – Estrangeira, mercado interno, sem similar nacional</option>
+          <option value="8">8 – Nacional, conteúdo de importação acima de 70%</option>
+        </select></div>
+      <div class="form-row">
+        <div class="form-group"><label class="form-label">Preço de custo (un.) R$</label><input type="number" class="form-input" id="prodCusto" placeholder="0.00" step="0.01" min="0"></div>
+        <div class="form-group"><label class="form-label">Validade</label><input type="date" class="form-input" id="prodValidade"></div>
+      </div>
+      <div class="form-group"><label class="form-label">Fornecedor</label><input type="text" class="form-input" id="prodFornecedor" placeholder="Ex: Dominus Química Ltda"></div>
+      <div class="form-row">
+        <div class="form-group"><label class="form-label">Código no fornecedor</label><input type="text" class="form-input" id="prodCodFornecedor"></div>
+        <div class="form-group"><label class="form-label">Descrição no fornecedor</label><input type="text" class="form-input" id="prodDescFornecedor"></div>
+      </div>
+      <div class="form-row">
+        <div class="form-group"><label class="form-label">CFOP de venda</label><input type="text" class="form-input" id="prodCfop" placeholder="com a contabilidade" maxlength="5"></div>
+        <div class="form-group"><label class="form-label">CST / CSOSN</label><input type="text" class="form-input" id="prodCst" placeholder="com a contabilidade" maxlength="4"></div>
+      </div>
+    </details>
     <div style="display:flex;gap:10px;justify-content:flex-end;margin-top:4px;">
       <button class="btn btn-ghost btn-sm" onclick="fecharModal('modalProduto')">Cancelar</button>
       <button class="btn btn-primary btn-sm" onclick="salvarProduto()">💾 Salvar</button>
@@ -3233,6 +3270,7 @@ function renderEstoque() {
     return `<div class="produto-card ${alerta?'alerta':''}">
       <div class="produto-card-header"><span style="font-weight:700;">${p.nome}</span><span class="produto-codigo">${p.codigo||''}</span></div>
       <div class="produto-card-body">
+        ${p.fiscal && (p.fiscal.ncm || p.fiscal.custo !== '' && p.fiscal.custo !== undefined) ? `<div class="produto-fiscal">🧾 ${p.fiscal.ncm ? 'NCM ' + p.fiscal.ncm : ''}${Number(p.fiscal.custo) > 0 ? ' · Custo R$ ' + Number(p.fiscal.custo).toFixed(2).replace('.', ',') + (Number(p.valor) > 0 ? ' · Margem ' + Math.round((Number(p.valor) / Number(p.fiscal.custo) - 1) * 100) + '%' : '') : ''}${p.fiscal.validade ? ' · Val. ' + p.fiscal.validade.split('-').reverse().join('/') : ''}</div>` : ''}
         ${alerta?`<div class="alerta-banner">⚠ Abaixo do mínimo (${p.minimo} un)</div>`:''}
         <div class="produto-stats">
           <div class="produto-stat"><div class="produto-stat-label">Em Estoque</div><div class="produto-stat-value" style="color:${alerta?'var(--red)':'var(--text)'}">${p.qtd} un</div></div>
@@ -3653,14 +3691,30 @@ function abrirModalProduto(id) {
   document.getElementById('prodCodigo').value=p?.codigo||''; document.getElementById('prodNome').value=p?.nome||'';
   document.getElementById('prodQtd').value=p?.qtd||0; document.getElementById('prodValor').value=p?.valor||0;
   document.getElementById('prodMinimo').value=p?.minimo||7;
+  const f = (p && p.fiscal) || {};
+  const set = (id, v) => { const el = document.getElementById(id); if (el) el.value = (v === undefined || v === null) ? '' : v; };
+  set('prodNcm', f.ncm); set('prodUnidade', f.unidade); set('prodOrigem', f.origem); set('prodCusto', f.custo);
+  set('prodValidade', f.validade); set('prodFornecedor', f.fornecedor); set('prodCodFornecedor', f.codFornecedor);
+  set('prodDescFornecedor', f.descFornecedor); set('prodCfop', f.cfop); set('prodCst', f.cst);
+  const box = document.getElementById('prodFiscalBox'); if (box) box.open = !!(f.ncm || f.fornecedor);
   document.getElementById('modalProduto').classList.add('open');
+}
+// Dados fiscais do produto (para nota fiscal) — guardados em produto.fiscal
+function lerFiscalProduto() {
+  const v = id => (document.getElementById(id)?.value || '').trim();
+  const custo = v('prodCusto');
+  return { ncm: v('prodNcm'), origem: v('prodOrigem'), unidade: v('prodUnidade').toUpperCase(), custo: custo === '' ? '' : Number(custo),
+    validade: v('prodValidade'), fornecedor: v('prodFornecedor'), codFornecedor: v('prodCodFornecedor'), descFornecedor: v('prodDescFornecedor'),
+    cfop: v('prodCfop'), cst: v('prodCst') };
 }
 function salvarProduto() {
   const nome=document.getElementById('prodNome').value.trim(); if(!nome){showToast('⚠ Nome obrigatório','error');return;}
   const editIdRaw = document.getElementById('prodEditId').value;
   // Converter id para number se existir — evita falha no findIndex por tipo (string !== number)
   const editId = editIdRaw ? (isNaN(Number(editIdRaw)) ? editIdRaw : Number(editIdRaw)) : null;
-  const prod={id:editId||gerarId(),codigo:document.getElementById('prodCodigo').value.trim(),nome,qtd:parseInt(document.getElementById('prodQtd').value,10)||0,valor:parseFloat(document.getElementById('prodValor').value)||0,minimo:parseInt(document.getElementById('prodMinimo').value,10)||7};
+  const prod={id:editId||gerarId(),codigo:document.getElementById('prodCodigo').value.trim(),nome,qtd:parseInt(document.getElementById('prodQtd').value,10)||0,valor:parseFloat(document.getElementById('prodValor').value)||0,minimo:parseInt(document.getElementById('prodMinimo').value,10)||7,fiscal:lerFiscalProduto()};
+  const _ant = produtos.find(x=>x.id===prod.id);
+  if (_ant) { for (const k in _ant) if (!(k in prod)) prod[k] = _ant[k]; } // mantém outros campos do produto
   const idx=produtos.findIndex(p=>p.id===prod.id);
   const anterior = idx>=0 ? { ...produtos[idx] } : null;
   if(idx>=0) produtos[idx]=prod; else produtos.push(prod);
