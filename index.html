@@ -334,6 +334,12 @@ tr:hover td{background:rgba(33,150,243,0.04);}
 .pedido-check-label.aprovado-ativo input[type=checkbox]{accent-color:#2563EB;}
 .chip-aprovado{display:none;align-items:center;gap:4px;padding:3px 10px;border-radius:20px;font-size:0.72rem;font-weight:700;background:rgba(37,99,235,0.12);color:#2563EB;margin-right:6px;}
 .chip-aprovado.on{display:inline-flex;}
+.login-google{width:100%;display:flex;align-items:center;justify-content:center;gap:10px;padding:12px 16px;border:1.5px solid var(--border);border-radius:10px;background:#fff;color:#1f2937;font-size:0.95rem;font-weight:700;font-family:inherit;cursor:pointer;transition:all .15s;}
+.login-google:hover{border-color:var(--accent);box-shadow:0 2px 10px rgba(33,150,243,0.15);}
+.login-google:disabled{opacity:.6;cursor:wait;}
+.login-google-g{display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;border-radius:50%;background:var(--accent);color:#fff;font-weight:800;font-size:0.85rem;}
+.login-ou{display:flex;align-items:center;gap:10px;margin:16px 0 12px;color:var(--muted);font-size:0.75rem;}
+.login-ou::before,.login-ou::after{content:'';flex:1;height:1px;background:var(--border);}
 .fiscal-box{border:1px solid var(--border);border-radius:10px;padding:8px 12px;margin:4px 0 12px;background:var(--surface2);}
 .fiscal-box summary{cursor:pointer;font-weight:700;font-size:0.85rem;padding:4px 0;}
 .fiscal-box[open] summary{margin-bottom:10px;}
@@ -653,6 +659,8 @@ img,canvas,svg{max-width:100%;}
     <div class="login-titulo">Acqua Brise</div>
     <div class="login-sub">Faça login para acessar o sistema</div>
     <div class="recovery-step active" id="stepLogin">
+      <button class="login-google" id="btnLoginGoogle" onclick="entrarComGoogle()"><span class="login-google-g">G</span> Entrar com Google</button>
+      <div class="login-ou"><span>ou com usuário e senha</span></div>
       <div class="login-form">
         <div class="form-group"><label class="form-label">Usuário</label><input type="text" class="login-input" id="loginUsuario" placeholder="Digite seu usuário" onkeydown="if(event.key==='Enter')fazerLogin()"></div>
         <div class="form-group"><label class="form-label">Senha</label>
@@ -2117,7 +2125,53 @@ function entrar() {
   atualizarBadgePedidos();
   setTimeout(ajustarOffsetHeader, 100);
 }
+// ===== Login com Google: reconhece o usuário do sistema pelo e-mail =====
+function usuariosAtuais() {
+  if (window._fbUsuarios && window._fbUsuarios.length) return window._fbUsuarios;
+  const fresh = JSON.parse(localStorage.getItem('aquagest_usuarios') || 'null');
+  return (fresh && fresh.length) ? fresh : (usuarios || []);
+}
+function erroLogin(msg) {
+  const el = document.getElementById('loginErro');
+  if (el) { el.textContent = msg; el.classList.add('show'); }
+}
+async function entrarComGoogle() {
+  const btn = document.getElementById('btnLoginGoogle');
+  if (!window.fbAuthGoogle) { erroLogin('⚠ Sem conexão com o servidor de login. Verifique a internet e tente de novo.'); return; }
+  if (btn) btn.disabled = true;
+  try {
+    const r = await window.fbAuthGoogle();
+    if (r.redirect) return; // a página vai para o Google e volta
+    if (!r.ok) {
+      if (r.code === 'auth/popup-closed-by-user' || r.code === 'auth/cancelled-popup-request') return;
+      erroLogin('⚠ Não foi possível entrar com Google (' + (r.code || 'erro') + ').');
+      return;
+    }
+    aoLoginGoogle(r.email);
+  } finally { if (btn) btn.disabled = false; }
+}
+window.aoLoginGoogle = function(email, erro) {
+  if (erro) { erroLogin('⚠ Não foi possível entrar com Google (' + erro + ').'); return; }
+  const em = String(email || '').trim().toLowerCase();
+  const lista = usuariosAtuais();
+  if (!lista.length) { erroLogin('Carregando usuários da nuvem… aguarde alguns segundos e tente de novo.'); if (window.fbAuthSair) window.fbAuthSair(); return; }
+  const u = em ? lista.find(x => String(x.email || '').trim().toLowerCase() === em) : null;
+  if (!u) {
+    if (window.fbAuthSair) window.fbAuthSair();
+    erroLogin('⚠ O e-mail ' + (em || '(vazio)') + ' não está cadastrado no sistema. Peça ao administrador para incluir.');
+    return;
+  }
+  usuarios = lista;
+  usuarioLogado = u;
+  localStorage.setItem('drprime_logado', u.usuario);
+  localStorage.setItem('drprime_login_google', '1');
+  registrarAtividade();
+  entrar();
+};
+
 function fazerLogout() {
+  if (window.fbAuthSair) window.fbAuthSair();
+  localStorage.removeItem('drprime_login_google');
   localStorage.removeItem('drprime_logado');
   localStorage.removeItem('drprime_ultimoUso');
   if (_timerSessao) { clearTimeout(_timerSessao); _timerSessao = null; }
@@ -7621,6 +7675,7 @@ window.addEventListener('resize', ajustarOffsetHeader);
 <script type="module">
   import { initializeApp } from "https://www.gstatic.com/firebasejs/12.12.1/firebase-app.js";
   import { getFirestore, collection, getDocs, setDoc, doc, deleteDoc, query, where } from "https://www.gstatic.com/firebasejs/12.12.1/firebase-firestore.js";
+  import { getAuth, GoogleAuthProvider, signInWithPopup, signInWithRedirect, getRedirectResult, signOut } from "https://www.gstatic.com/firebasejs/12.12.1/firebase-auth.js";
 
   const firebaseConfig = {
     apiKey: "AIzaSyAtn8uAazSzISsp_C91YXQzwJKdy6fZPII",
@@ -7633,6 +7688,33 @@ window.addEventListener('resize', ajustarOffsetHeader);
 
   const app = initializeApp(firebaseConfig);
   const db = getFirestore(app);
+
+  // ===== LOGIN COM GOOGLE (Firebase Authentication) — Fase 1, parte A =====
+  const auth = getAuth(app);
+  auth.languageCode = 'pt';
+  window.fbAuthGoogle = async function() {
+    const prov = new GoogleAuthProvider();
+    prov.setCustomParameters({ prompt: 'select_account' });
+    try {
+      const r = await signInWithPopup(auth, prov);
+      return { ok: true, email: r.user?.email || '' };
+    } catch (e) {
+      if (e && (e.code === 'auth/popup-blocked' || e.code === 'auth/operation-not-supported-in-this-environment')) {
+        sessionStorage.setItem('loginGoogleRedirect', '1');
+        await signInWithRedirect(auth, prov);
+        return { ok: false, redirect: true };
+      }
+      return { ok: false, code: e?.code || '', msg: e?.message || String(e) };
+    }
+  };
+  window.fbAuthSair = async function() { try { await signOut(auth); } catch (e) {} };
+  // Volta de um login por redirecionamento (quando o navegador bloqueia a janela do Google)
+  if (sessionStorage.getItem('loginGoogleRedirect')) {
+    sessionStorage.removeItem('loginGoogleRedirect');
+    getRedirectResult(auth).then(r => {
+      if (r && r.user && typeof window.aoLoginGoogle === 'function') window.aoLoginGoogle(r.user.email || '');
+    }).catch(e => { if (typeof window.aoLoginGoogle === 'function') window.aoLoginGoogle('', e?.code || 'erro'); });
+  }
 
   function setBadge(ok) {
     const badge = document.getElementById('syncBadge');
