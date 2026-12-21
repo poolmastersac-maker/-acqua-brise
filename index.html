@@ -338,6 +338,7 @@ tr:hover td{background:rgba(33,150,243,0.04);}
 .login-google:hover{border-color:var(--accent);box-shadow:0 2px 10px rgba(33,150,243,0.15);}
 .login-google:disabled{opacity:.6;cursor:wait;}
 .login-google-g{display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;border-radius:50%;background:var(--accent);color:#fff;font-weight:800;font-size:0.85rem;}
+.login-dica{font-size:0.78rem;color:var(--muted);text-align:center;margin:12px 0 4px;}
 .login-ou{display:flex;align-items:center;gap:10px;margin:16px 0 12px;color:var(--muted);font-size:0.75rem;}
 .login-ou::before,.login-ou::after{content:'';flex:1;height:1px;background:var(--border);}
 .fiscal-box{border:1px solid var(--border);border-radius:10px;padding:8px 12px;margin:4px 0 12px;background:var(--surface2);}
@@ -657,19 +658,12 @@ img,canvas,svg{max-width:100%;}
   <div class="login-card">
     <div class="login-logo">🏊</div>
     <div class="login-titulo">Acqua Brise</div>
-    <div class="login-sub">Faça login para acessar o sistema</div>
+    <div class="login-sub">Entre com a sua conta Google</div>
     <div class="recovery-step active" id="stepLogin">
       <button class="login-google" id="btnLoginGoogle" onclick="entrarComGoogle()"><span class="login-google-g">G</span> Entrar com Google</button>
-      <div class="login-ou"><span>ou com usuário e senha</span></div>
-      <div class="login-form">
-        <div class="form-group"><label class="form-label">Usuário</label><input type="text" class="login-input" id="loginUsuario" placeholder="Digite seu usuário" onkeydown="if(event.key==='Enter')fazerLogin()"></div>
-        <div class="form-group"><label class="form-label">Senha</label>
-          <div class="login-input-wrap"><input type="password" class="login-input" id="loginSenha" placeholder="Digite sua senha" onkeydown="if(event.key==='Enter')fazerLogin()"><button class="login-eye" onclick="toggleSenhaLogin()">👁</button></div>
-        </div>
-        <div class="login-erro" id="loginErro">⚠ Usuário ou senha incorretos</div>
-        <button class="login-btn" onclick="fazerLogin()">Entrar</button>
-        <div style="text-align:center;margin-top:14px;"><button class="login-link" onclick="irParaRecuperacao()">Esqueci minha senha</button></div>
-      </div>
+      <div class="login-dica">Use a conta Google cadastrada pelo administrador.</div>
+      <input type="hidden" id="loginUsuario"><input type="hidden" id="loginSenha">
+      <div class="login-erro" id="loginErro">⚠ Usuário ou senha incorretos</div>
     </div>
     <div class="recovery-step" id="stepEmail">
       <p style="font-size:0.85rem;color:var(--muted);margin-bottom:16px;">Digite seu usuário para recuperar o acesso.</p>
@@ -1717,13 +1711,8 @@ João Silva | 300" style="resize:vertical;font-family:monospace;font-size:0.82re
     <div class="modal-title"><span id="modalUserTitulo">Novo Usuário</span><button class="modal-close" onclick="fecharModal('modalUsuario')">✕</button></div>
     <input type="hidden" id="userEditId">
     <div class="form-group"><label class="form-label">Nome de Usuário *</label><input type="text" class="form-input" id="cfgUsuario" placeholder="Ex: diego"></div>
-    <div class="form-group"><label class="form-label">Senha *</label>
-      <div style="position:relative;">
-        <input type="password" class="form-input" id="cfgSenha" placeholder="Mínimo 4 caracteres" style="padding-right:44px;">
-        <button type="button" onclick="toggleSenhaCfg()" style="position:absolute;right:10px;top:50%;transform:translateY(-50%);background:none;border:none;cursor:pointer;font-size:1rem;color:var(--muted);">👁</button>
-      </div>
-    </div>
-    <div class="form-group"><label class="form-label">E-mail (recuperação)</label><input type="email" class="form-input" id="cfgEmail" placeholder="email@exemplo.com"></div>
+    <input type="hidden" id="cfgSenha">
+    <div class="form-group"><label class="form-label">E-mail da conta Google *</label><input type="email" class="form-input" id="cfgEmail" placeholder="nome@gmail.com"><div style="font-size:0.72rem;color:var(--muted);margin-top:4px;">É com esse e-mail que a pessoa entra no sistema ("Entrar com Google").</div></div>
     <div class="form-group"><label class="form-label">Perfil</label>
       <select class="form-input" id="cfgPerfil" onchange="toggleCampoVinculo()"><option value="admin">👑 Admin</option><option value="gerente">👔 Gerente</option><option value="tecnico">🔧 Técnico</option><option value="financeiro">📊 Financeiro</option></select>
     </div>
@@ -2074,7 +2063,7 @@ function verificarLogin() {
   const fresh = JSON.parse(localStorage.getItem('aquagest_usuarios') || 'null');
   if (fresh && fresh.length > 0) usuarios = fresh;
   const saved = localStorage.getItem('drprime_logado');
-  if (saved && sessaoValida()) {
+  if (saved && sessaoValida() && localStorage.getItem('drprime_login_google')) {
     const u = usuarios.find(x => x.usuario === saved);
     if (u) { usuarioLogado = u; entrar(); reiniciarTimerSessao(); return; }
   }
@@ -2150,10 +2139,20 @@ async function entrarComGoogle() {
     aoLoginGoogle(r.email);
   } finally { if (btn) btn.disabled = false; }
 }
-window.aoLoginGoogle = function(email, erro) {
+window.aoLoginGoogle = async function(email, erro) {
   if (erro) { erroLogin('⚠ Não foi possível entrar com Google (' + erro + ').'); return; }
   const em = String(email || '').trim().toLowerCase();
-  const lista = usuariosAtuais();
+  let lista = [];
+  try { if (window.fbLerUsuarios) lista = await window.fbLerUsuarios(); }
+  catch (e) {
+    // Regras fechadas: quem não está na lista de acesso não consegue ler nada
+    if (String(e?.code || e?.message || '').includes('permission')) {
+      if (window.fbAuthSair) window.fbAuthSair();
+      erroLogin('⚠ O e-mail ' + (em || '(vazio)') + ' não tem acesso ao sistema. Peça ao administrador para incluir.');
+      return;
+    }
+  }
+  if (!lista.length) lista = usuariosAtuais();
   if (!lista.length) { erroLogin('Carregando usuários da nuvem… aguarde alguns segundos e tente de novo.'); if (window.fbAuthSair) window.fbAuthSair(); return; }
   const u = em ? lista.find(x => String(x.email || '').trim().toLowerCase() === em) : null;
   if (!u) {
@@ -2167,7 +2166,20 @@ window.aoLoginGoogle = function(email, erro) {
   localStorage.setItem('drprime_login_google', '1');
   registrarAtividade();
   entrar();
+  if (u.perfil === 'admin') manutencaoAcessoAdmin();
 };
+// Admin logado: apaga as senhas antigas guardadas e mantém a lista de acesso (regras do Firebase) em dia
+async function manutencaoAcessoAdmin() {
+  try {
+    const comSenha = usuarios.filter(x => 'senha' in x);
+    if (comSenha.length) {
+      usuarios = usuarios.map(({ senha, ...x }) => x);
+      salvarUsuarios(); window._fbUsuarios = [...usuarios];
+      if (window.fbSetDoc) for (const x of usuarios) await window.fbSetDoc('usuarios', String(x.id), x);
+    }
+    if (window.fbSincronizarAcesso) await window.fbSincronizarAcesso(usuarios);
+  } catch (e) { console.error('manutencaoAcessoAdmin', e); }
+}
 
 function fazerLogout() {
   if (window.fbAuthSair) window.fbAuthSair();
@@ -6235,10 +6247,10 @@ function abrirConfigSecao(secao) {
 function renderUsuarios() {
   const perfis={admin:'👑 Admin',gerente:'👔 Gerente',tecnico:'🔧 Técnico',financeiro:'📊 Financeiro'};
   const isAdmin = usuarioLogado?.perfil === 'admin';
-  document.getElementById('usuariosLista').innerHTML=`<div class="table-wrap"><table><thead><tr><th>Usuário</th><th>Senha</th><th>Perfil</th><th>Vínculo Técnico</th><th>E-mail</th><th></th></tr></thead><tbody>
+  document.getElementById('usuariosLista').innerHTML=`<div class="table-wrap"><table><thead><tr><th>Usuário</th><th>Login</th><th>Perfil</th><th>Vínculo Técnico</th><th>E-mail</th><th></th></tr></thead><tbody>
     ${usuarios.map(u=>`<tr>
       <td><div class="client-name">${u.usuario}</div></td>
-      <td><span style="font-family:monospace;font-size:0.85rem;color:var(--muted);" title="A senha não é exibida. Para trocar, edite o usuário.">••••••••</span></td>
+      <td><span style="font-size:0.8rem;color:var(--muted);">${u.email ? 'Google' : '⚠ sem e-mail'}</span></td>
       <td>${perfis[u.perfil]||u.perfil}</td>
       <td><span style="font-size:0.82rem;color:var(--muted);">${u.perfil==='tecnico'?(u.tecnicoVinculo||'⚠ Não vinculado'):'—'}</span></td>
       <td>${u.email||'—'}</td>
@@ -6269,6 +6281,7 @@ function confirmarExclusaoUsuario() {
   showToast('Usuário excluído!', 'info');
   // Deletar do Firebase para não retornar ao recarregar
   if (window.fbDeleteDoc) window.fbDeleteDoc('usuarios', idParaDeletar);
+  if (window.fbSincronizarAcesso) window.fbSincronizarAcesso(usuarios); // tira o e-mail da lista de acesso
 }
 function toggleSenhaCfg() {
   const inp = document.getElementById('cfgSenha');
@@ -6320,7 +6333,8 @@ function salvarUsuario() {
   const editId=document.getElementById('userEditId').value;
   // Ao editar, senha em branco = manter a atual
   if(!usuario){showToast('⚠ Preencha o nome de usuário','error');return;}
-  if((!editId || senha.length>0) && senha.length<4){showToast('⚠ A senha precisa ter no mínimo 4 caracteres','error');return;}
+  if(!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)){showToast('⚠ Informe o e-mail da conta Google da pessoa','error');return;}
+  if (usuarios.some(u => String(u.email||'').trim().toLowerCase() === email.toLowerCase() && String(u.id) !== String(editId))) { showToast('⚠ Já existe um usuário com esse e-mail','error'); return; }
   if(perfil==='tecnico'&&!tecnicoVinculo){showToast('⚠ Selecione o técnico vinculado','error');return;}
   // Impedir login duplicado (comparação case-insensitive), exceto o próprio ao editar
   const loginExiste = usuarios.some(u =>
@@ -6332,19 +6346,20 @@ function salvarUsuario() {
   if(editId){
     const idx=usuarios.findIndex(u=>u.id===Number(editId));
     if(idx>=0){
-      const novaSenha = senha.length>0 ? senha : usuarios[idx].senha;
-      usuarios[idx]={...usuarios[idx],usuario,senha:novaSenha,email,perfil,tecnicoVinculo};
+      const { senha: _s, ...semSenha } = usuarios[idx];
+      usuarios[idx]={...semSenha,usuario,email,perfil,tecnicoVinculo};
       alteradoU = usuarios[idx];
-      showToast(senha.length>0 ? '✓ Usuário atualizado (senha trocada)' : '✓ Usuário atualizado','success');
+      showToast('✓ Usuário atualizado','success');
     }
   } else {
-    alteradoU = {id:gerarId(),usuario,senha,email,perfil,tecnicoVinculo,nome:usuario};
+    alteradoU = {id:gerarId(),usuario,email,perfil,tecnicoVinculo,nome:usuario};
     usuarios.push(alteradoU);
     showToast('✓ Usuário criado!','success');
   }
   document.getElementById('cfgSenha').value='';
   salvarUsuarios();
   window._fbUsuarios = [...usuarios];
+  if (window.fbSincronizarAcesso) window.fbSincronizarAcesso(usuarios);
   fecharModal('modalUsuario');
   renderUsuarios();
   preencherSelectTecnicos();
@@ -6578,7 +6593,7 @@ function fazerBackupCompleto() {
     produtos: JSON.parse(localStorage.getItem('aquagest_produtos') || '[]'),
     necessidades: JSON.parse(localStorage.getItem('aquagest_necessidades') || '[]'),
     pedidos: JSON.parse(localStorage.getItem('aquagest_pedidos') || '[]'),
-    usuarios: JSON.parse(localStorage.getItem('aquagest_usuarios') || '[]'),
+    usuarios: JSON.parse(localStorage.getItem('aquagest_usuarios') || '[]').map(({ senha, ...u }) => u),
     permissoes: JSON.parse(localStorage.getItem('aquagest_permissoes') || '{}'),
     chavesPix: JSON.parse(localStorage.getItem('aquagest_chaves_pix') || '{}'),
     lembretes: JSON.parse(localStorage.getItem('aquagest_lembretes') || '[]'),
@@ -7675,7 +7690,7 @@ window.addEventListener('resize', ajustarOffsetHeader);
 <script type="module">
   import { initializeApp } from "https://www.gstatic.com/firebasejs/12.12.1/firebase-app.js";
   import { getFirestore, collection, getDocs, setDoc, doc, deleteDoc, query, where } from "https://www.gstatic.com/firebasejs/12.12.1/firebase-firestore.js";
-  import { getAuth, GoogleAuthProvider, signInWithPopup, signInWithRedirect, getRedirectResult, signOut } from "https://www.gstatic.com/firebasejs/12.12.1/firebase-auth.js";
+  import { getAuth, GoogleAuthProvider, signInWithPopup, signInWithRedirect, getRedirectResult, signOut, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/12.12.1/firebase-auth.js";
 
   const firebaseConfig = {
     apiKey: "AIzaSyAtn8uAazSzISsp_C91YXQzwJKdy6fZPII",
@@ -7708,6 +7723,44 @@ window.addEventListener('resize', ajustarOffsetHeader);
     }
   };
   window.fbAuthSair = async function() { try { await signOut(auth); } catch (e) {} };
+  // Usuários do sistema lidos direto da nuvem (depois do login; com as regras fechadas só a equipe consegue ler)
+  window.fbLerUsuarios = async function() {
+    const snap = await getDocs(collection(db, 'usuarios'));
+    const lista = snap.docs.map(d => d.data()).filter(u => !window.estaExcluido || !window.estaExcluido('usuarios', u.id));
+    if (lista.length) { localStorage.setItem('aquagest_usuarios', JSON.stringify(lista)); window._fbUsuarios = lista; if (typeof usuarios !== 'undefined') usuarios = lista; }
+    return lista;
+  };
+  // Lista de acesso usada pelas regras do Firebase: acesso/{email} = { perfil, usuario, id }
+  window.fbSincronizarAcesso = async function(lista) {
+    try {
+      const desejados = new Map();
+      (lista || []).forEach(u => { const em = String(u.email || '').trim().toLowerCase(); if (em) desejados.set(em, { perfil: u.perfil || '', usuario: u.usuario || '', id: u.id }); });
+      const snap = await getDocs(collection(db, 'acesso'));
+      const atuais = new Map(snap.docs.map(d => [d.id, d.data()]));
+      for (const [em, dados] of desejados) {
+        const a = atuais.get(em);
+        if (!a || a.perfil !== dados.perfil || a.usuario !== dados.usuario || a.id !== dados.id) await setDoc(doc(db, 'acesso', em), dados);
+      }
+      for (const em of atuais.keys()) if (!desejados.has(em)) await deleteDoc(doc(db, 'acesso', em));
+      return true;
+    } catch (e) { console.error('Erro ao sincronizar acesso:', e); return false; }
+  };
+  // Só começa a ler/gravar dados depois que o Firebase confirma quem está logado
+  let _dadosIniciados = false;
+  let _primeiroEstadoAuth = true;
+  window._fbAuthUser = null;
+  onAuthStateChanged(auth, u => {
+    window._fbAuthUser = u || null;
+    if (u) {
+      if (!_dadosIniciados) { _dadosIniciados = true; carregarDoFirebase(); }
+    } else if (_primeiroEstadoAuth && typeof usuarioLogado !== 'undefined' && usuarioLogado && typeof fazerLogout === 'function') {
+      // Sessão antiga (login por senha) sem conta Google: pede para entrar de novo
+      fazerLogout();
+      const el = document.getElementById('loginErro');
+      if (el) { el.textContent = 'Por segurança, agora o acesso é pela conta Google. Clique em "Entrar com Google".'; el.classList.add('show'); }
+    }
+    _primeiroEstadoAuth = false;
+  });
   // Volta de um login por redirecionamento (quando o navegador bloqueia a janela do Google)
   if (sessionStorage.getItem('loginGoogleRedirect')) {
     sessionStorage.removeItem('loginGoogleRedirect');
@@ -7745,7 +7798,7 @@ window.addEventListener('resize', ajustarOffsetHeader);
       for (const p of produtos)    if (!ex('produtos', p.id)) await setDoc(doc(db,'produtos',String(p.id)), limpar(p));
       for (const n of necessidades) if (!ex('necessidades', n.id)) await setDoc(doc(db,'necessidades',String(n.id)), limpar(n));
       for (const p2 of pedidos)    if (!ex('pedidos', p2.id)) await setDoc(doc(db,'pedidos',String(p2.id)), limpar(p2));
-      for (const u of usuarios)    if (!ex('usuarios', u.id)) await setDoc(doc(db,'usuarios',String(u.id)), limpar(u));
+      for (const u of usuarios)    if (!ex('usuarios', u.id)) { const { senha, ...semSenha } = u; await setDoc(doc(db,'usuarios',String(u.id)), limpar(semSenha)); }
       await setDoc(doc(db,'config','permissoes'), limpar({...permissoes, _versao: window._permissoesVersao || '3.0'}));
 
       setBadge(true);
@@ -7794,6 +7847,7 @@ window.addEventListener('resize', ajustarOffsetHeader);
 
   window.fbSetDoc = async function(colecao, id, dados) {
     if (window.estaExcluido && window.estaExcluido(colecao, id)) return false; // excluído: não regravar
+    if (colecao === 'usuarios' && dados && 'senha' in dados) { dados = { ...dados }; delete dados.senha; }
     try {
       // Sanitizar: Firestore rejeita valores undefined e pendura a promise.
       // Remove recursivamente qualquer undefined antes de salvar.
@@ -7981,7 +8035,7 @@ window.addEventListener('resize', ajustarOffsetHeader);
         if (window.estaExcluido(colecao, cfg.id(item))) continue; // excluído: não regravar
         // Remover campos internos (prefixo _) que não devem ir ao Firebase
         const semInternos = {};
-        for (const chave in item) { if (!chave.startsWith('_')) semInternos[chave] = item[chave]; }
+        for (const chave in item) { if (!chave.startsWith('_') && !(colecao === 'usuarios' && chave === 'senha')) semInternos[chave] = item[chave]; }
         await setDoc(doc(db, colecao, cfg.id(item)), limpar(semInternos));
       }
       setBadge(true);
@@ -8291,7 +8345,6 @@ window.addEventListener('resize', ajustarOffsetHeader);
   }
 
   // Carregar do Firebase ao iniciar
-  carregarDoFirebase();
   let _ultimaLeituraClientes = Date.now();
 
   // Ao voltar para o sistema (aba/celular reaberto), atualiza só os CLIENTES
@@ -8328,11 +8381,12 @@ window.addEventListener('resize', ajustarOffsetHeader);
     } catch(e) { /* sem conexão: tenta na próxima */ }
   }
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible' && Date.now() - _ultimaLeituraClientes > 180000) recarregarClientes();
+    if (document.visibilityState === 'visible' && auth.currentUser && Date.now() - _ultimaLeituraClientes > 180000) recarregarClientes();
   });
 
   // Polling a cada 15 segundos para gestor ver pedidos consolidados em tempo real
   setInterval(async () => {
+    if (!auth.currentUser) return; // sem login Google não lê nem grava nada
     try { await reenviarClientesPendentes(); } catch(e) {}
     try {
       // Novas exclusões feitas em outros aparelhos (lê só as recentes)
