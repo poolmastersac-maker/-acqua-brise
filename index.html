@@ -1738,6 +1738,13 @@ João Silva | 300" style="resize:vertical;font-family:monospace;font-size:0.82re
       <div id="necClienteLista" style="max-height:200px;overflow-y:auto;border:1.5px solid var(--border);border-radius:8px;background:white;"></div>
       <input type="hidden" id="necClienteSel">
     </div>
+    <div id="necAvulsoCampos" style="display:none;background:rgba(124,58,237,0.06);border:1px solid rgba(124,58,237,0.25);border-radius:8px;padding:10px 12px;margin-bottom:10px;">
+      <div style="font-size:0.78rem;font-weight:700;color:#7C3AED;margin-bottom:8px;">🛍 Pedido avulso — comprador que não é cliente fixo</div>
+      <div class="form-row">
+        <div class="form-group" style="margin-bottom:0;"><label class="form-label">Nome do comprador *</label><input type="text" class="form-input" id="necAvulsoNome" placeholder="Ex: João (vizinho do Charles)" oninput="atualizarContadorNec('avulso')"></div>
+        <div class="form-group" style="margin-bottom:0;"><label class="form-label">WhatsApp</label><input type="text" class="form-input" id="necAvulsoTel" placeholder="(11) 99999-9999"></div>
+      </div>
+    </div>
     <div id="necContador" style="display:none;background:rgba(33,150,243,0.08);border:1px solid rgba(33,150,243,0.3);border-radius:8px;padding:6px 12px;font-size:0.82rem;color:var(--accent2);margin-bottom:8px;"></div>
     <div class="form-group"><label class="form-label">Produto</label><select class="form-input" id="necProdutoSel"></select></div>
     <div class="form-row">
@@ -4868,6 +4875,7 @@ async function gerarPedido() {
   const itens = necessidades.filter(n => {
     if (n.entregue) return false;
     if (isTecnico) {
+      if (n.avulso) return necAvulsaDoUsuario(n);
       if (!vinculo) return false;
       const c = clientes.find(x => x.id === n.clienteId);
       return c?.tecnico === vinculo;
@@ -4883,7 +4891,7 @@ async function gerarPedido() {
   // ao longo do dia e, ao gerar, obter um pedido independente para cada um.
   const porCliente = {};
   itens.forEach(n => {
-    const chave = String(n.clienteId);
+    const chave = n.avulso ? 'avulso:' + nomeAvulso(n).toLowerCase() : String(n.clienteId);
     if (!porCliente[chave]) porCliente[chave] = [];
     porCliente[chave].push(n);
   });
@@ -4893,8 +4901,10 @@ async function gerarPedido() {
 
   Object.keys(porCliente).forEach(chaveCliente => {
     const itensCliente = porCliente[chaveCliente];
-    const clienteIdNum = chaveCliente && chaveCliente !== 'null' ? Number(chaveCliente) : null;
+    const ehAvulsoPed = chaveCliente.startsWith('avulso:');
+    const clienteIdNum = !ehAvulsoPed && chaveCliente && chaveCliente !== 'null' ? Number(chaveCliente) : null;
     const c = clientes.find(x => x.id === clienteIdNum);
+    const avulsoPed = ehAvulsoPed ? { nome: nomeAvulso(itensCliente[0]), tel: (itensCliente.find(n => n.avulso?.tel)?.avulso.tel) || '' } : null;
 
     const itensPedido = itensCliente.map(n => {
       const p = produtos.find(x => Number(x.id) === Number(n.produtoId))
@@ -4909,8 +4919,8 @@ async function gerarPedido() {
         produto: nomeProd,
         produtoId: p?.id || n.produtoId,
         codigoProduto: p?.codigo || n.codigoProduto || '',
-        clienteId: Number(n.clienteId),
-        cliente: c?.nome || '—',
+        clienteId: ehAvulsoPed ? null : Number(n.clienteId),
+        cliente: ehAvulsoPed ? avulsoPed.nome : (c?.nome || '—'),
         qtd: n.qtd,
         valorUnit: Number(p?.valor || 0),
         obs: n.obs || ''
@@ -4929,6 +4939,7 @@ async function gerarPedido() {
       clienteId: clienteIdNum,
       itens: itensPedido
     };
+    if (avulsoPed) pedido.avulso = avulsoPed;
     pedidosCriados.push(pedido);
     // Marcar as necessidades desse cliente como usadas
     itensCliente.forEach(n => idsUsados.add(n.id));
@@ -5266,9 +5277,11 @@ function renderPedidos() {
       const primeiroItem = ped.itens.find(i => i.cliente && i.cliente !== '—');
       return primeiroItem?.cliente || null;
     })();
-    const cliPed = ped.clienteId ? clientes.find(x => x.id === Number(ped.clienteId)) : clientes.find(x => x.nome === clienteNome);
+    const cliPed = ped.avulso ? null : (ped.clienteId ? clientes.find(x => x.id === Number(ped.clienteId)) : clientes.find(x => x.nome === clienteNome));
     const visitaPed = textoDiasVisita(cliPed);
-    const clienteLabel = (clienteNome
+    const clienteLabel = ped.avulso
+      ? `<span style="font-size:0.8rem;font-weight:700;color:#7C3AED;background:rgba(124,58,237,0.1);padding:2px 10px;border-radius:20px;margin-left:8px;">🛍 ${ped.avulso.nome} · avulso</span>${ped.avulso.tel ? `<span style="font-size:0.72rem;color:var(--muted);margin-left:4px;">📲 ${ped.avulso.tel}</span>` : ''}`
+      : (clienteNome
       ? `<span style="font-size:0.8rem;font-weight:700;color:var(--accent2);background:rgba(33,150,243,0.1);padding:2px 10px;border-radius:20px;margin-left:8px;">🏠 ${clienteNome}</span>`
       : '') + (visitaPed ? `<span class="chip-visita" title="Dias de visita do cliente">📅 Visita: ${visitaPed}</span>` : '');
 
@@ -5468,7 +5481,8 @@ function verificarVendaConcluida(ped) {
     clienteId: ped.clienteId || null,
     tecnico: ped.tecnico || '',
     itens: ped.itens || [],
-    valorTotal: (ped.itens || []).reduce((s,i) => s + Number(i.valorUnit||0) * Number(i.qtd||0), 0)
+    valorTotal: (ped.itens || []).reduce((s,i) => s + Number(i.valorUnit||0) * Number(i.qtd||0), 0),
+    ...(ped.avulso ? { avulso: ped.avulso } : {})
   };
 
   // Adicionar às vendas concluídas
@@ -5838,7 +5852,8 @@ function enviarPedidoWhatsApp(id) {
     const nomeItem = ped.itens[0].cliente || '';
     if (nomeItem) cliente = clientes.find(c => c.nome === nomeItem);
   }
-  const tel = cliente ? (cliente.tel || '').replace(/\D/g, '') : '';
+  if (ped.avulso) cliente = null; // comprador avulso: não confundir com cliente de mesmo nome
+  const tel = cliente ? (cliente.tel || '').replace(/\D/g, '') : String(ped.avulso?.tel || '').replace(/\D/g, '');
 
   const data = new Date(ped.data).toLocaleDateString('pt-BR');
   const nomeCliente = cliente?.nome || ped.itens[0]?.cliente || '';
@@ -6033,7 +6048,7 @@ function exportarPdfAprovados() {
 }
 
 function clienteDoPedido(ped) {
-  if (!ped) return null;
+  if (!ped || ped.avulso) return null;
   if (ped.clienteId) { const c = clientes.find(x => x.id === Number(ped.clienteId)); if (c) return c; }
   const nome = (ped.itens || []).find(i => i.cliente && i.cliente !== '—')?.cliente;
   return nome ? clientes.find(x => x.nome === nome) || null : null;
@@ -6066,15 +6081,15 @@ function renderNecessidades() {
   const vinculo = usuarioLogado?.tecnicoVinculo || '';
   const lista=necessidades.filter(n=>{ 
     const c=clientes.find(x=>x.id===n.clienteId); 
-    if (isTecnico) { if (!vinculo || c?.tecnico !== vinculo) return false; }
-    return (c?.nome||'').toLowerCase().includes(busca); 
+    if (isTecnico) { if (n.avulso ? !necAvulsaDoUsuario(n) : (!vinculo || c?.tecnico !== vinculo)) return false; }
+    return (c?.nome || nomeAvulso(n)).toLowerCase().includes(busca); 
   });
   const container=document.getElementById('necPageBody');
   if(!lista.length){container.innerHTML=`<div class="empty"><div class="empty-icon">🧴</div><div>Nenhuma necessidade registrada</div></div>`;return;}
   container.innerHTML=lista.map(n=>{
     const c=clientes.find(x=>x.id===n.clienteId);
     const p=produtos.find(x=>x.id===n.produtoId);
-    const nomeCliente = c?.nome || '⚠ Cliente removido';
+    const nomeCliente = n.avulso ? `🛍 ${nomeAvulso(n)} <span style="font-size:0.7rem;font-weight:700;color:#7C3AED;background:rgba(124,58,237,0.1);padding:1px 7px;border-radius:10px;">avulso</span>` : (c?.nome || '⚠ Cliente removido');
     const nomeProduto = p?.nome || '⚠ Produto removido';
     return `<div class="nec-row">
       <div><div class="nec-nome">${nomeCliente}</div><div class="nec-sub">${nomeProduto} · Qtd: ${n.qtd} · ${n.data||'—'}</div>${n.obs?`<div class="nec-sub" style="color:var(--accent2);">📝 ${n.obs}</div>`:''}</div>
@@ -6097,13 +6112,16 @@ function renderNecClienteLista(busca, clienteIdSelecionado) {
     return nome.includes(termo);
   });
 
+  const selAtual = document.getElementById('necClienteSel')?.value;
+  const avulsoSel = clienteIdSelecionado === 'avulso' || (!clienteIdSelecionado && selAtual === 'avulso');
+  const opAvulso = `<div onclick="selecionarNecAvulso()" style="padding:10px 14px;cursor:pointer;font-size:0.85rem;font-weight:700;color:#7C3AED;background:${avulsoSel ? 'rgba(124,58,237,0.1)' : 'rgba(124,58,237,0.04)'};border-bottom:1px solid var(--border);">🛍 Pedido avulso (não é cliente fixo)${avulsoSel ? ' ✓' : ''}</div>`;
   if (!filtrados.length) {
-    lista.innerHTML = '<div style="padding:12px;text-align:center;color:var(--muted);font-size:0.83rem;">Nenhum cliente encontrado</div>';
+    lista.innerHTML = opAvulso + '<div style="padding:12px;text-align:center;color:var(--muted);font-size:0.83rem;">Nenhum cliente encontrado</div>';
     return;
   }
 
   const idSel = Number(clienteIdSelecionado) || Number(document.getElementById('necClienteSel')?.value);
-  lista.innerHTML = filtrados.map(c => `
+  lista.innerHTML = opAvulso + filtrados.map(c => `
     <div onclick="selecionarNecCliente(${c.id}, '${c.nome.replace(/'/g, "\'")}')"
       style="padding:10px 14px;cursor:pointer;font-size:0.85rem;font-weight:${c.id === idSel ? '700' : '400'};
       background:${c.id === idSel ? 'rgba(33,150,243,0.1)' : 'white'};
@@ -6115,7 +6133,28 @@ function renderNecClienteLista(busca, clienteIdSelecionado) {
     </div>`).join('');
 }
 
+// Comprador avulso: não é cliente cadastrado — pede nome (e WhatsApp opcional)
+function selecionarNecAvulso() {
+  const hidden = document.getElementById('necClienteSel');
+  const busca = document.getElementById('necClienteBusca');
+  if (hidden) hidden.value = 'avulso';
+  if (busca) busca.value = '🛍 Pedido avulso';
+  const lista = document.getElementById('necClienteLista');
+  if (lista) lista.style.display = 'none';
+  const box = document.getElementById('necAvulsoCampos'); if (box) box.style.display = 'block';
+  setTimeout(() => document.getElementById('necAvulsoNome')?.focus(), 50);
+  atualizarContadorNec('avulso');
+}
+function mostrarCamposAvulso(sim) { const box = document.getElementById('necAvulsoCampos'); if (box) box.style.display = sim ? 'block' : 'none'; }
+// A quem pertence uma necessidade avulsa (para o técnico ver só as dele)
+function necAvulsaDoUsuario(n) {
+  const vinculo = usuarioLogado?.tecnicoVinculo || '';
+  return (vinculo && n.tecnicoVinculo === vinculo) || n.autor === usuarioLogado?.usuario;
+}
+function nomeAvulso(n) { return n?.avulso?.nome ? n.avulso.nome : ''; }
+
 function selecionarNecCliente(id, nome) {
+  mostrarCamposAvulso(false);
   const hidden = document.getElementById('necClienteSel');
   const busca = document.getElementById('necClienteBusca');
   if (hidden) hidden.value = id;
@@ -6134,6 +6173,7 @@ function filtrarNecClientes() {
   // Limpar seleção ao digitar
   const hidden = document.getElementById('necClienteSel');
   if (hidden) hidden.value = '';
+  mostrarCamposAvulso(false);
   renderNecClienteLista(busca?.value || '', null);
 }
 
@@ -6149,6 +6189,8 @@ function abrirModalNecessidade(clienteId) {
   const hidden = document.getElementById('necClienteSel');
   if (busca) busca.value = '';
   if (hidden) hidden.value = clienteId || '';
+  mostrarCamposAvulso(false);
+  ['necAvulsoNome', 'necAvulsoTel'].forEach(id => { const el = document.getElementById(id); if (el) el.value = ''; });
 
   // Popular lista e garantir que está visível
   const listDiv = document.getElementById('necClienteLista');
@@ -6170,16 +6212,23 @@ function abrirModalNecessidade(clienteId) {
   document.getElementById('necObs').value=''; document.getElementById('modalNecessidadeForm').classList.add('open');
 }
 function salvarNecessidade() {
-  const clienteId=Number(document.getElementById('necClienteSel').value);
+  const selVal = document.getElementById('necClienteSel').value;
+  const ehAvulso = selVal === 'avulso';
+  const clienteId = ehAvulso ? null : Number(selVal);
   const produtoId=Number(document.getElementById('necProdutoSel').value);
   const qtd=parseInt(document.getElementById('necQtd').value,10)||1;
   const data=document.getElementById('necData').value;
   const obs=document.getElementById('necObs').value.trim();
-  if (!clienteId || isNaN(clienteId)) { showToast('⚠ Selecione um cliente válido','error'); return; }
+  const avNome = ehAvulso ? document.getElementById('necAvulsoNome').value.trim().replace(/\s+/g, ' ') : '';
+  const avTel = ehAvulso ? document.getElementById('necAvulsoTel').value.trim() : '';
+  if (ehAvulso && !avNome) { showToast('⚠ Informe o nome do comprador avulso','error'); document.getElementById('necAvulsoNome').focus(); return; }
+  if (!ehAvulso && (!clienteId || isNaN(clienteId))) { showToast('⚠ Selecione um cliente válido','error'); return; }
   if (!produtoId || isNaN(produtoId)) { showToast('⚠ Selecione um produto válido','error'); return; }
   if (qtd < 1) { showToast('⚠ Quantidade deve ser ao menos 1','error'); return; }
   const produtoSalvo = produtos.find(x => Number(x.id) === Number(produtoId));
-  necessidades.push({id:gerarId(),clienteId,produtoId:Number(produtoId),codigoProduto:produtoSalvo?.codigo||'',nomeProduto:produtoSalvo?.nome||'',qtd,data,obs,entregue:false,pago:false});
+  const nova = {id:gerarId(),clienteId,produtoId:Number(produtoId),codigoProduto:produtoSalvo?.codigo||'',nomeProduto:produtoSalvo?.nome||'',qtd,data,obs,entregue:false,pago:false};
+  if (ehAvulso) Object.assign(nova, { avulso: { nome: avNome, tel: avTel }, tecnicoVinculo: usuarioLogado?.tecnicoVinculo || '', autor: usuarioLogado?.usuario || '' });
+  necessidades.push(nova);
   salvarNecessidades(); renderNecessidades();
   showToast('✓ Adicionado! Selecione mais produtos ou gere o pedido.','success');
   fbSave('necessidades');
@@ -6187,10 +6236,13 @@ function salvarNecessidade() {
   document.getElementById('necProdutoSel').selectedIndex=0;
   document.getElementById('necQtd').value=1;
   document.getElementById('necObs').value='';
-  atualizarContadorNec(clienteId);
+  atualizarContadorNec(ehAvulso ? 'avulso' : clienteId);
 }
 function atualizarContadorNec(clienteId) {
-  const total = necessidades.filter(n=>n.clienteId===clienteId&&!n.entregue).length;
+  const nomeAv = clienteId === 'avulso' ? (document.getElementById('necAvulsoNome')?.value || '').trim().toLowerCase() : '';
+  const total = clienteId === 'avulso'
+    ? (nomeAv ? necessidades.filter(n => n.avulso && n.avulso.nome.toLowerCase() === nomeAv && !n.entregue).length : 0)
+    : necessidades.filter(n=>n.clienteId===clienteId&&!n.entregue).length;
   const el = document.getElementById('necContador');
   if (el) {
     el.textContent = total > 0 ? total+' item(s) na lista' : '';
@@ -8496,7 +8548,7 @@ window.addEventListener('resize', ajustarOffsetHeader);
     '📋':'clip','🧾':'clip','📝':'pen','✏':'pen','📨':'mail','🔧':'wrench','⚙':'gear','📅':'cal','📆':'cal','🔍':'search','🔎':'search','⚠':'alert',
     '💾':'save','📄':'file','📎':'file','📲':'phone','💰':'money','💵':'money','💲':'money','💜':'money','💬':'chat','🤖':'bot','🎉':'ok','✅':'ok',
     '🗑':'trash','❌':'xc','🚫':'ban','➕':'plus','⏳':'clock','⏱':'clock','🕐':'clock','⏰':'clock','👁':'eye','🙈':'eye','📥':'down','📤':'up',
-    '🛒':'cart','💡':'bulb','♻':'sync','🔄':'sync','🧪':'flask','🔤':'sort','🔀':'merge','🛡':'shield','🏠':'home','🏢':'bldg','🔑':'key','🔒':'lock',
+    '🛒':'cart','🛍':'cart','💡':'bulb','♻':'sync','🔄':'sync','🧪':'flask','🔤':'sort','🔀':'merge','🛡':'shield','🏠':'home','🏢':'bldg','🔑':'key','🔒':'lock',
     '🔵':'dot','🟣':'dot','🟠':'dot','✨':'spark','🌊':'wave','☁':'cloud','🏷':'tag','🔗':'link','⏭':'next','⏹':'stop','🏖':'filter','🧹':'broom','🏊':'pool','😊':null,'↩':'undo','👍':'thumb','▶':'play'};
   const MANTER = new Set();
   const CORES = {'🔵':'#2563EB','🟣':'#7C3AED','🟠':'#EA580C'};
