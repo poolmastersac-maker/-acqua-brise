@@ -1,16 +1,31 @@
 {
-  "hosting": {
-    "public": "public",
-    "ignore": ["firebase.json", "**/.*"],
-    "headers": [
-      {
-        "source": "**",
-        "headers": [
-          { "key": "Cache-Control", "value": "no-cache" },
-          { "key": "X-Content-Type-Options", "value": "nosniff" },
-          { "key": "Referrer-Policy", "value": "strict-origin-when-cross-origin" }
-        ]
-      }
-    ]
-  }
+  "hosting": [
+    {
+      "site": "acquabrise-piscinas",
+      "public": "public",
+      "ignore": ["firebase.json", "**/.*"],
+      "headers": [
+        {
+          "source": "**",
+          "headers": [
+            { "key": "Cache-Control", "value": "no-cache" },
+            { "key": "X-Content-Type-Options", "value": "nosniff" },
+            { "key": "Referrer-Policy", "value": "strict-origin-when-cross-origin" }
+          ]
+        }
+      ]
+    },
+    {
+      "site": "dr-prime-piscinas",
+      "public": "public",
+      "ignore": ["firebase.json", "**/.*"],
+      "redirects": [
+        {
+          "source": "/:path*",
+          "destination": "https://acquabrise-piscinas.web.app/:path*",
+          "type": 302
+        }
+      ]
+    }
+  ]
 }
